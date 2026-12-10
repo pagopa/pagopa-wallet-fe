@@ -19,6 +19,8 @@ import {
 } from "../../../routes/models/routeModel";
 import utils from "../../../utils";
 import { ErrorsType } from "../../../utils/errors/errorsModel";
+import { ErrorReason } from "../../../utils/errors/errorReason";
+import { SessionWalletError } from "../../../utils/api/npg";
 import { clearNavigationEvents } from "../../../utils/eventListener";
 import { useNpgSdk } from "../../../hooks/useNpgSdk";
 import { SessionWalletCreateResponseData1 } from "../../../../generated/definitions/webview-payment-wallet/SessionWalletCreateResponseData";
@@ -178,17 +180,26 @@ export default function IframeCardForm(props: IframeCardForm) {
     window.location.replace(redirect);
   }, []);
 
-  const onBuildError = React.useCallback(() => {
-    setLoading(false);
-    if (isPayment) {
-      return utils.url.redirectForPaymentWithContextualOnboarding(
-        walletId,
-        OUTCOME_ROUTE.GENERIC_ERROR,
-        transactionId
-      );
-    }
-    window.location.replace(`/${WalletRoutes.ERRORE}`);
-  }, [isPayment, walletId, transactionId]);
+  const redirectWithError = React.useCallback(
+    (reason: string, outcome: OUTCOME_ROUTE = OUTCOME_ROUTE.GENERIC_ERROR) => {
+      setLoading(false);
+      if (isPayment) {
+        return utils.url.redirectForPaymentWithContextualOnboarding(
+          walletId,
+          OUTCOME_ROUTE.GENERIC_ERROR,
+          transactionId,
+          { reason }
+        );
+      }
+      utils.url.redirectWithOutcome(outcome, undefined, { reason });
+    },
+    [isPayment, walletId, transactionId]
+  );
+
+  const onBuildError = React.useCallback(
+    (reason: ErrorReason) => redirectWithError(reason),
+    [redirectWithError]
+  );
 
   const onAllFieldsLoaded = React.useCallback(() => {
     setFormLoading(false);
@@ -196,7 +207,7 @@ export default function IframeCardForm(props: IframeCardForm) {
   }, []);
 
   // The NPG SDK is loaded here, once, with its Subresource Integrity check.
-  const { sdkReady, sdkError, buildSdk } = useNpgSdk({
+  const { sdkReady, buildSdk } = useNpgSdk({
     onChange,
     onReadyForPayment,
     onPaymentComplete,
@@ -209,7 +220,7 @@ export default function IframeCardForm(props: IframeCardForm) {
     sessionToken: string,
     walletId: string,
     onSuccess: (body: SessionWalletCreateResponse) => void,
-    onError: () => void
+    onError: (error: SessionWalletError) => void
   ) => {
     pipe(
       await utils.api.npg.createSessionWallet(sessionToken, walletId, {
@@ -221,6 +232,8 @@ export default function IframeCardForm(props: IframeCardForm) {
 
   React.useEffect(() => {
     if (!cardFormFields) {
+      // a failed session must not leave the orderId of a previous attempt
+      utils.storage.removeSessionItem(utils.storage.SessionItems.orderId);
       const onSuccess = (body: SessionWalletCreateResponse) => {
         const responseData =
           body.sessionData as SessionWalletCreateResponseData1;
@@ -233,7 +246,12 @@ export default function IframeCardForm(props: IframeCardForm) {
         // before, is what lets the build wait for `sdkReady` too.
         setSessionData(body);
       };
-      void getSessionFields(sessionToken, walletId, onSuccess, onError);
+      void getSessionFields(
+        sessionToken,
+        walletId,
+        onSuccess,
+        ({ reason, outcome }) => redirectWithError(reason, outcome)
+      );
     }
   }, []);
 
@@ -245,7 +263,7 @@ export default function IframeCardForm(props: IframeCardForm) {
    *
    * If the integrity hash cannot be fetched or SRI validation fails, `sdkReady`
    * stays false and no Build is ever created, so no payment can use an
-   * unvalidated SDK.
+   * unvalidated SDK: useNpgSdk reports it through onBuildError(SDK_LOAD_ERROR).
    */
   React.useEffect(() => {
     if (!sdkReady || !sessionData || buildRef.current) {
@@ -255,17 +273,9 @@ export default function IframeCardForm(props: IframeCardForm) {
       // eslint-disable-next-line functional/immutable-data
       buildRef.current = buildSdk();
     } catch {
-      onBuildError();
+      onBuildError(ErrorReason.SDK_BUILD_ERROR);
     }
   }, [sdkReady, sessionData, buildSdk, onBuildError]);
-
-  // error path -> `new Build` throws without the SDK: otherwise the form
-  // would wait for `sdkReady` forever.
-  React.useEffect(() => {
-    if (sdkError) {
-      onBuildError();
-    }
-  }, [sdkError, onBuildError]);
 
   const handleSubmit = (e: React.FormEvent) => {
     try {

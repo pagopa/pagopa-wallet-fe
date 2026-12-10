@@ -93,19 +93,23 @@ const Apm = () => {
         paymentMethodType: SessionInputDataTypePaypalEnum.paypal,
         pspId: selectedIdPsp
       }),
-      E.match(redirectWithError, (response) => {
-        const sessionData =
-          response.sessionData as SessionWalletCreateResponseData2;
-        utils.storage.setSessionItem(
-          utils.storage.SessionItems.orderId,
-          response.orderId
-        );
-        pipe(
-          O.fromNullable(sessionData.redirectUrl),
-          O.map((url) => window.location.replace(url)),
-          O.getOrElse(redirectWithError)
-        );
-      })
+      E.match(
+        ({ reason, outcome }) =>
+          utils.url.redirectWithOutcome(outcome, undefined, { reason }),
+        (response) => {
+          const sessionData =
+            response.sessionData as SessionWalletCreateResponseData2;
+          utils.storage.setSessionItem(
+            utils.storage.SessionItems.orderId,
+            response.orderId
+          );
+          pipe(
+            O.fromNullable(sessionData.redirectUrl),
+            O.map((url) => window.location.replace(url)),
+            O.getOrElse(redirectWithError)
+          );
+        }
+      )
     );
   };
 
