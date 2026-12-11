@@ -34,6 +34,12 @@ function setSessionItem(key: SessionItems, value: string | OrderId | WalletId) {
   }
 }
 
+/**
+ * Removes the item, e.g. to drop data left by a previous attempt
+ */
+const removeSessionItem = (item: SessionItems) =>
+  sessionStorage.removeItem(item as string);
+
 const isStateEmpty = (item: SessionItems) => O.isNone(getSessionItem(item));
 
 const clearStorage = () => sessionStorage.clear();
@@ -43,5 +49,6 @@ export default {
   clearStorage,
   getSessionItem,
   setSessionItem,
+  removeSessionItem,
   SessionItems
 };

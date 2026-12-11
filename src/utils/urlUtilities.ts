@@ -6,6 +6,22 @@ const {
   WALLET_OUTCOME_API_BASEPATH: WALLET_OUTCOME_BASEPATH
 } = getConfigOrThrow();
 
+export interface OutcomeErrorDetails {
+  reason: string;
+  correlationId?: string;
+  rptId?: string;
+}
+
+const errorDetailsToParam = (details?: OutcomeErrorDetails): string => {
+  if (!details) {
+    return "";
+  }
+  const qp = new URLSearchParams();
+  Object.entries(details).forEach(([k, v]) => v && qp.append(k, v));
+  const serialized = qp.toString();
+  return serialized ? `&${serialized}` : "";
+};
+
 /**
  * @private
  * This function requires a valid URI with a querystrings as the fragment URI
@@ -48,7 +64,8 @@ function getFragments(
  */
 const redirectWithOutcome = (
   outcome: OUTCOME_ROUTE | number,
-  walletId?: number | string
+  walletId?: number | string,
+  errorDetails?: OutcomeErrorDetails
 ) => {
   const walletIdParam =
     walletId === undefined
@@ -57,7 +74,9 @@ const redirectWithOutcome = (
           typeof walletId == "number" ? convertToUUIDHex(walletId) : walletId
         }`;
   window.location.replace(
-    `${API_HOST}${WALLET_OUTCOME_BASEPATH}/wallets/outcomes?outcome=${outcome}${walletIdParam}`
+    `${API_HOST}${WALLET_OUTCOME_BASEPATH}/wallets/outcomes?outcome=${outcome}${walletIdParam}${errorDetailsToParam(
+      errorDetails
+    )}`
   );
 };
 
@@ -76,9 +95,12 @@ const convertToUUIDHex = (walletId: number) => {
 const redirectForPaymentWithContextualOnboarding = (
   walletId: string,
   outcome: OUTCOME_ROUTE,
-  transactionId: string
+  transactionId: string,
+  errorDetails?: OutcomeErrorDetails
 ) => {
-  const url = `${API_HOST}${WALLET_OUTCOME_BASEPATH}/wallets/contextual-onboard/outcomes?outcome=${outcome}&walletId=${walletId}&transactionId=${transactionId}`;
+  const url = `${API_HOST}${WALLET_OUTCOME_BASEPATH}/wallets/contextual-onboard/outcomes?outcome=${outcome}&walletId=${walletId}&transactionId=${transactionId}${errorDetailsToParam(
+    errorDetails
+  )}`;
   window.location.replace(url);
 };
 

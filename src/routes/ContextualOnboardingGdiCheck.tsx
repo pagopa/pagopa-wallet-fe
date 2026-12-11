@@ -5,6 +5,7 @@ import WalletLoader from "../components/commons/WalletLoader";
 import { getConfigOrThrow } from "../config";
 import utils from "../utils";
 import { useNpgSdk } from "../hooks/useNpgSdk";
+import { ErrorReason } from "../utils/errors/errorReason";
 import { OUTCOME_ROUTE, ROUTE_FRAGMENT } from "./models/routeModel";
 
 //
@@ -36,8 +37,10 @@ const ContextualOnboardingGdiCheck = () => {
   const navigateToOutcome = () => window.location.replace(outcomePath);
 
   // Sdk Callbacks
-  const onBuildError = () =>
-    utils.url.redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR);
+  const onBuildError = (reason: ErrorReason) =>
+    utils.url.redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
+      reason
+    });
   const onPaymentRedirect = (urlredirect: string) => {
     window.location.replace(urlredirect);
   };

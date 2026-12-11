@@ -75,6 +75,7 @@ jest.mock("../CustomSwitch", () => (props: any) => (
 jest.mock("../../../../routes/models/routeModel", () => ({
   OUTCOME_ROUTE: {
     GENERIC_ERROR: "GENERIC_ERROR",
+    AUTH_ERROR: "AUTH_ERROR",
     SUCCESS: "SUCCESS"
   },
   ROUTE_FRAGMENT: {
@@ -131,6 +132,7 @@ jest.mock(
 );
 
 const setSessionItemMock = jest.fn() as jest.Mock;
+const removeSessionItemMock = jest.fn() as jest.Mock;
 const getFragmentsMock = jest.fn().mockReturnValue({
   sessionToken: "mockSessionToken",
   walletId: "mockWalletId",
@@ -139,6 +141,7 @@ const getFragmentsMock = jest.fn().mockReturnValue({
 
 const redirectForPaymentWithContextualOnboardingMock = jest.fn() as jest.Mock;
 const redirectToIoAppForPaymentMock = jest.fn() as jest.Mock;
+const redirectWithOutcomeMock = jest.fn() as jest.Mock;
 
 const apiCreateSessionWalletMock = jest.fn() as jest.Mock;
 const apiValidationsMock = jest.fn() as jest.Mock;
@@ -150,10 +153,12 @@ jest.mock("../../../../utils", () => ({
       getFragments: getFragmentsMock,
       redirectForPaymentWithContextualOnboarding:
         redirectForPaymentWithContextualOnboardingMock,
-      redirectToIoAppForPayment: redirectToIoAppForPaymentMock
+      redirectToIoAppForPayment: redirectToIoAppForPaymentMock,
+      redirectWithOutcome: redirectWithOutcomeMock
     },
     storage: {
       setSessionItem: setSessionItemMock,
+      removeSessionItem: removeSessionItemMock,
       SessionItems: {
         sessionToken: "sessionToken",
         walletId: "walletId",
@@ -238,16 +243,19 @@ const flushNpgSdkLoad = async (event: "load" | "error" = "load") => {
   });
 };
 
-const expectGenericErrorRedirect = () =>
+/** KO back to IO on the contextual payment url, with the details when given */
+const expectGenericErrorRedirect = (details?: { reason: string }) =>
   waitFor(() => {
     expect(redirectForPaymentWithContextualOnboardingMock).toHaveBeenCalledWith(
       "mockWalletId",
       "GENERIC_ERROR",
-      "mockTransactionId"
+      "mockTransactionId",
+      ...(details ? [details] : [])
     );
   });
 
 import IframeCardForm from "../IframeCardForm";
+import { ErrorReason } from "../../../../utils/errors/errorReason";
 
 const sessionResponse = {
   orderId: "order-123",
@@ -417,15 +425,66 @@ describe("IframeCardForm", () => {
     );
   });
 
-  it("createSessionWallet Left => onError => show ErrorModal", async () => {
-    apiCreateSessionWalletMock.mockResolvedValue(Left(new Error("boom")));
+  it("removes the stale orderId before creating the session", async () => {
+    apiCreateSessionWalletMock.mockResolvedValue(
+      Left({
+        reason: ErrorReason.SESSION_HTTP_ERROR,
+        outcome: "GENERIC_ERROR"
+      })
+    );
 
     await renderForm();
 
-    await waitFor(() => {
-      expect(screen.getByTestId("error-modal")).toBeInTheDocument();
-    });
+    await waitFor(() => expect(apiCreateSessionWalletMock).toHaveBeenCalled());
+    expect(removeSessionItemMock).toHaveBeenCalledWith("orderId");
+    expect(removeSessionItemMock.mock.invocationCallOrder[0]).toBeLessThan(
+      apiCreateSessionWalletMock.mock.invocationCallOrder[0]
+    );
+    // a failed session does not store a new orderId either
+    expect(setSessionItemMock).not.toHaveBeenCalledWith(
+      "orderId",
+      expect.anything()
+    );
   });
+
+  it("createSessionWallet Left in payment => contextual KO with the reason, outcome always GENERIC_ERROR", async () => {
+    apiCreateSessionWalletMock.mockResolvedValue(
+      Left({ reason: ErrorReason.SESSION_HTTP_ERROR, outcome: "AUTH_ERROR" })
+    );
+
+    await renderForm();
+
+    await expectGenericErrorRedirect({
+      reason: ErrorReason.SESSION_HTTP_ERROR
+    });
+    expect(redirectWithOutcomeMock).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("error-modal")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [ErrorReason.SESSION_HTTP_ERROR, "AUTH_ERROR"],
+    [ErrorReason.SESSION_TIMEOUT_OR_NETWORK, "GENERIC_ERROR"],
+    [ErrorReason.SESSION_DECODE_ERROR, "GENERIC_ERROR"]
+  ])(
+    "createSessionWallet Left in onboarding => redirectWithOutcome with %s and outcome %s",
+    async (reason, outcome) => {
+      apiCreateSessionWalletMock.mockResolvedValue(Left({ reason, outcome }));
+
+      await renderForm({ isPayment: false });
+
+      await waitFor(() => {
+        expect(redirectWithOutcomeMock).toHaveBeenCalledWith(
+          outcome,
+          undefined,
+          { reason }
+        );
+      });
+      expect(
+        redirectForPaymentWithContextualOnboardingMock
+      ).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("error-modal")).not.toBeInTheDocument();
+    }
+  );
 
   it("validations Left during onReadyForPayment => onError => show ErrorModal", async () => {
     apiCreateSessionWalletMock.mockResolvedValue(Right(sessionResponse));
@@ -441,20 +500,55 @@ describe("IframeCardForm", () => {
     });
   });
 
-  it("isPayment=false => onBuildError => window.location.replace('/ERROR')", async () => {
+  it("isPayment=false => onBuildError => redirectWithOutcome GENERIC_ERROR with the reason", async () => {
     apiCreateSessionWalletMock.mockResolvedValue(Right(sessionResponse));
 
     await renderForm({ isPayment: false });
 
     await screen.findByTestId("iframe-field-CARD_NUMBER");
     act(() => {
-      buildCfg.onBuildError();
+      buildCfg.onBuildError(ErrorReason.SDK_CONFIRM_ERROR);
     });
 
-    expect(window.location.replace).toHaveBeenCalledWith("/ERRORE");
+    expect(redirectWithOutcomeMock).toHaveBeenCalledWith(
+      "GENERIC_ERROR",
+      undefined,
+      { reason: ErrorReason.SDK_CONFIRM_ERROR }
+    );
+    expect(window.location.replace).not.toHaveBeenCalledWith("/ERRORE");
   });
 
-  it("integrity hash not fetched => onBuildError => redirectForPaymentWithContextualOnboarding GENERIC_ERROR", async () => {
+  it("isPayment=true => onBuildError => contextual KO with the reason", async () => {
+    apiCreateSessionWalletMock.mockResolvedValue(Right(sessionResponse));
+
+    await renderForm();
+
+    await screen.findByTestId("iframe-field-CARD_NUMBER");
+    act(() => {
+      buildCfg.onBuildError(ErrorReason.SDK_UNEXPECTED_FLOW_STATE);
+    });
+
+    await expectGenericErrorRedirect({
+      reason: ErrorReason.SDK_UNEXPECTED_FLOW_STATE
+    });
+  });
+
+  it("Build throws => onBuildError => KO with SDK_BUILD_ERROR", async () => {
+    apiCreateSessionWalletMock.mockResolvedValue(Right(sessionResponse));
+    // @ts-ignore
+    global.Build = jest.fn().mockImplementation(() => {
+      throw new Error("build KO");
+    });
+
+    await renderForm();
+
+    await expectGenericErrorRedirect({ reason: ErrorReason.SDK_BUILD_ERROR });
+    expect(
+      redirectForPaymentWithContextualOnboardingMock
+    ).toHaveBeenCalledTimes(1);
+  });
+
+  it("integrity hash not fetched => onBuildError => contextual KO with SDK_LOAD_ERROR", async () => {
     const errorSpy = jest
       .spyOn(console, "error")
       .mockImplementation(() => undefined);
@@ -467,12 +561,15 @@ describe("IframeCardForm", () => {
       </MemoryRouter>
     );
 
-    await expectGenericErrorRedirect();
+    await expectGenericErrorRedirect({ reason: ErrorReason.SDK_LOAD_ERROR });
+    expect(
+      redirectForPaymentWithContextualOnboardingMock
+    ).toHaveBeenCalledTimes(1);
     expect((global as any).Build).not.toHaveBeenCalled();
     errorSpy.mockRestore();
   });
 
-  it("SDK script error (load or SRI) => onBuildError => window.location.replace('/ERRORE')", async () => {
+  it("SDK script error (load or SRI) in onboarding => redirectWithOutcome with SDK_LOAD_ERROR", async () => {
     const errorSpy = jest
       .spyOn(console, "error")
       .mockImplementation(() => undefined);
@@ -486,7 +583,12 @@ describe("IframeCardForm", () => {
 
     await flushNpgSdkLoad("error");
 
-    expect(window.location.replace).toHaveBeenCalledWith("/ERRORE");
+    expect(redirectWithOutcomeMock).toHaveBeenCalledTimes(1);
+    expect(redirectWithOutcomeMock).toHaveBeenCalledWith(
+      "GENERIC_ERROR",
+      undefined,
+      { reason: ErrorReason.SDK_LOAD_ERROR }
+    );
     expect((global as any).Build).not.toHaveBeenCalled();
     errorSpy.mockRestore();
   });

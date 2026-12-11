@@ -1,6 +1,8 @@
 import * as E from "fp-ts/Either";
 import { pipe } from "fp-ts/function";
+import * as TE from "fp-ts/TaskEither";
 import { IResponseType } from "@pagopa/ts-commons/lib/requests";
+import { MaxRetries } from "@pagopa/ts-commons/lib/tasks";
 import {
   Client as WalletClient,
   createClient as createWalletClient
@@ -10,6 +12,8 @@ import { getConfigOrThrow } from "../../../config";
 import { OrderId } from "../../../../generated/definitions/webview-payment-wallet/OrderId";
 import config from "../config";
 import { ErrorsType } from "../../errors/errorsModel";
+import { ErrorReason } from "../../errors/errorReason";
+import { OUTCOME_ROUTE } from "../../../routes/models/routeModel";
 import { SessionWalletCreateResponse } from "../../../../generated/definitions/webview-payment-wallet/SessionWalletCreateResponse";
 import { WalletVerifyRequestsResponse } from "../../../../generated/definitions/webview-payment-wallet/WalletVerifyRequestsResponse";
 import api from "..";
@@ -43,35 +47,48 @@ const apiWalletClientWithPolling = (
     basePath: WALLET_CONFIG_API_BASEPATH
   });
 
+/**
+ * Error of the NPG session creation: the reason sent to IO and the outcome
+ * to redirect with (14 "Invalid session" on 401, generic error otherwise).
+ */
+export interface SessionWalletError {
+  reason: ErrorReason;
+  outcome: OUTCOME_ROUTE;
+}
+
+const sessionWalletError = (
+  reason: ErrorReason,
+  outcome: OUTCOME_ROUTE = OUTCOME_ROUTE.GENERIC_ERROR
+): SessionWalletError => ({ reason, outcome });
+
 const createSessionWallet =
   (client: WalletClient) =>
   (
     bearerAuth: string,
     walletId: WalletId,
     body: SessionInputData
-  ): Promise<E.Either<ErrorsType, SessionWalletCreateResponse>> =>
-    api.utils.validateApi(
-      () =>
-        client.createSessionWallet({
-          walletId,
-          bearerAuth,
-          body
-        }),
-      (response) =>
-        api.utils.matchApiStatus(
-          response as IResponseType<
-            number,
-            SessionWalletCreateResponse,
-            string
-          >,
-          () =>
-            pipe(
-              response.value,
-              SessionWalletCreateResponse.decode,
-              E.match(() => E.left(ErrorsType.GENERIC_ERROR), E.right)
+  ): Promise<E.Either<SessionWalletError, SessionWalletCreateResponse>> =>
+    pipe(
+      TE.tryCatch(
+        () => client.createSessionWallet({ walletId, bearerAuth, body }),
+        () => sessionWalletError(ErrorReason.SESSION_TIMEOUT_OR_NETWORK)
+      ),
+      TE.chainEitherKW(
+        E.mapLeft(() => sessionWalletError(ErrorReason.SESSION_DECODE_ERROR))
+      ),
+      TE.chainW((res) =>
+        res.status === 200
+          ? TE.right(res.value)
+          : TE.left(
+              sessionWalletError(
+                ErrorReason.SESSION_HTTP_ERROR,
+                res.status === 401
+                  ? OUTCOME_ROUTE.AUTH_ERROR
+                  : OUTCOME_ROUTE.GENERIC_ERROR
+              )
             )
-        )
-    );
+      )
+    )();
 
 const validations =
   (client: WalletClient) =>
@@ -108,36 +125,27 @@ const validations =
 
 const getSessionWallet =
   (client: WalletClient) =>
-  async (
+  (
     walletId: WalletId,
     orderId: OrderId,
     bearerAuth: string
-  ): Promise<E.Either<ErrorsType, SessionWalletRetrieveResponse>> =>
-    api.utils.validateApi(
-      () =>
-        client.getSessionWallet({
-          bearerAuth,
-          walletId,
-          orderId
-        }),
-      (response) =>
-        api.utils.matchApiStatus(
-          response as IResponseType<
-            number,
-            SessionWalletRetrieveResponse,
-            string
-          >,
-          () =>
-            pipe(
-              response.value,
-              SessionWalletRetrieveResponse.decode,
-              E.match(
-                () => E.left(ErrorsType.GENERIC_ERROR),
-                (decoded) => E.right(decoded)
-              )
-            )
-        )
-    );
+  ): Promise<E.Either<ErrorReason, SessionWalletRetrieveResponse>> =>
+    pipe(
+      TE.tryCatch(
+        () => client.getSessionWallet({ bearerAuth, walletId, orderId }),
+        // the polling fetch rejects with "max-retries" when it never gets a final outcome
+        (e) =>
+          e === MaxRetries
+            ? ErrorReason.MAX_RETRIES_REACHED
+            : ErrorReason.OUTCOME_TIMEOUT_OR_NETWORK
+      ),
+      TE.chainEitherKW(E.mapLeft(() => ErrorReason.OUTCOME_DECODE_ERROR)),
+      TE.chainW((res) =>
+        res.status === 200
+          ? TE.right(res.value)
+          : TE.left(ErrorReason.OUTCOME_HTTP_ERROR)
+      )
+    )();
 
 const getPspsForWallet =
   (client: WalletClient) => async (walletId: string, walletToken: string) =>

@@ -44,19 +44,33 @@ describe("Check that NPG SDK is loaded successfully for with valid SRI hash", ()
         consoleErrors.push(msg.text());
       }
     });
+
+    const requestedNavigations: string[] = [];
+    const cdpSession = await page.createCDPSession();
+    await cdpSession.send('Page.enable');
+    cdpSession.on('Page.frameRequestedNavigation', ({ url }) => {
+      requestedNavigations.push(url);
+    });
+    const isSdkLoadErrorRedirect = (url: string) =>
+      url.includes('/payment-wallet/wallets/outcomes?outcome=1&reason=SDK_LOAD_ERROR');
+
     console.log("start onboarding for session storage initialization")
     await page.goto(WALLET_FE_CARDS_ONBOARDING, { waitUntil: "networkidle0" });
 
-    // the app redirects to the error page when the SDK cannot be loaded
-    await page.waitForFunction(() => window.location.pathname === '/errore', { timeout: 10000 });
-    expect(new URL(page.url()).pathname).toBe('/errore');
-    
+    // the app redirects to IO with a KO outcome and the reason when the SDK cannot be loaded
+    const timeoutAt = Date.now() + 10000;
+    while (!requestedNavigations.some(isSdkLoadErrorRedirect) && Date.now() < timeoutAt) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    console.log("Requested navigations :", requestedNavigations);
+    expect(requestedNavigations.some(isSdkLoadErrorRedirect)).toBe(true);
+
     console.log("Console errors :", consoleErrors);
     // the SDK script has been blocked: no SRI-related error means the test is not exercising the tampered hash
     //check for custom error log on SDK load error
     expect(consoleErrors.some((e) => /NPG SDK failed to load or failed SRI validation; SDK not loaded/i.test(e))).toBe(true);
 
-    // the SDK has not been executed, so no card field iframe is rendered
-    expect(await page.$('#frame_CARD_NUMBER')).toBeNull();
+    // the SDK has not been executed: its Build global is not defined
+    expect(await page.evaluate(() => typeof (window as any).Build)).toBe('undefined');
   })
 });

@@ -1,11 +1,12 @@
 /* eslint-disable functional/immutable-data */
 import * as E from "fp-ts/Either";
 import * as TE from "fp-ts/TaskEither";
-import { TransientError } from "@pagopa/ts-commons/lib/tasks";
+import { MaxRetries, TransientError } from "@pagopa/ts-commons/lib/tasks";
 import { retryLogicOnPromisePredicate } from "../api/config";
 import pm from "../api/pm";
 import npg from "../api/npg";
 import { ErrorsType } from "../errors/errorsModel";
+import { ErrorReason } from "../errors/errorReason";
 import {
   walletRequest,
   sessionToken,
@@ -224,23 +225,42 @@ describe("NPG Credit Card: getSessionWallet", () => {
     expect(result).toEqual(E.right(getSessionWalletResponse));
   });
 
-  it("Return an instance of Task.left with the error", async () => {
+  it("Returns OUTCOME_TIMEOUT_OR_NETWORK when the promise rejects", async () => {
     global.fetch = jest.fn(() => Promise.reject());
     const result = await npg.getSessionWallet(walletId, orderId, "1234");
 
-    expect(result).toEqual(E.left(ErrorsType.GENERIC_ERROR));
+    expect(result).toEqual(E.left(ErrorReason.OUTCOME_TIMEOUT_OR_NETWORK));
   });
 
-  it("Redirect an 401", async () => {
-    const response = new Response(JSON.stringify({}), {
-      status: 401
-    });
+  it("Returns MAX_RETRIES_REACHED when the polling never gets a final outcome", async () => {
+    global.fetch = jest.fn(() => Promise.reject(MaxRetries));
+    const result = await npg.getSessionWallet(walletId, orderId, "1234");
 
+    expect(result).toEqual(E.left(ErrorReason.MAX_RETRIES_REACHED));
+  });
+
+  it("Returns OUTCOME_DECODE_ERROR when the response is not conform", async () => {
+    const response = new Response(JSON.stringify({ orderId: 1 }), {
+      status: 200
+    });
     global.fetch = jest.fn(() => Promise.resolve(response));
     const result = await npg.getSessionWallet(walletId, orderId, "1234");
-    expect(result).toEqual(E.left(ErrorsType.GENERIC_ERROR));
-    expect(global.location.href).toContain("outcome=14");
+
+    expect(result).toEqual(E.left(ErrorReason.OUTCOME_DECODE_ERROR));
   });
+
+  it.each([401, 404, 500])(
+    "Returns OUTCOME_HTTP_ERROR without redirecting on status code %s",
+    async (status) => {
+      window.location.assign("http://localhost/");
+      const response = new Response(JSON.stringify({}), { status });
+      global.fetch = jest.fn(() => Promise.resolve(response));
+      const result = await npg.getSessionWallet(walletId, orderId, "1234");
+
+      expect(result).toEqual(E.left(ErrorReason.OUTCOME_HTTP_ERROR));
+      expect(global.location.href).toBe("http://localhost/");
+    }
+  );
 });
 
 describe("NPG apm: getPspsForPaymentMethod", () => {

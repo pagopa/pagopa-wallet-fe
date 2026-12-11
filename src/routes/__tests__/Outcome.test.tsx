@@ -7,6 +7,7 @@ import Outcome from "../Outcome";
 import * as utils from "../../utils";
 import * as configModule from "../../config";
 import { OUTCOME_ROUTE } from "../models/routeModel";
+import { ErrorReason } from "../../utils/errors/errorReason";
 
 // Mock i18n
 jest.mock("react-i18next", () => ({
@@ -55,15 +56,25 @@ describe("Outcome page", () => {
   const mockedGetSessionWallet = utils.default.api.npg
     .getSessionWallet as jest.Mock;
   const mockedGetConfig = configModule.getConfigOrThrow as jest.Mock;
-  const assertGenericErrorRedirect = async () => {
-    render(<Outcome />);
-    await waitFor(() =>
-      expect(utils.default.url.redirectWithOutcome).toHaveBeenCalledWith(
-        OUTCOME_ROUTE.GENERIC_ERROR,
-        undefined
-      )
+
+  /** Session storage with the given items only */
+  const mockSessionItems = (items: Record<string, string>) =>
+    mockedGetSessionItem.mockImplementation((key: string) =>
+      key in items ? O.some({ value: items[key] }) : O.none
     );
+
+  const allSessionItems = {
+    walletId: "my-wallet-id",
+    orderId: "my-order-id",
+    sessionToken: "my-token"
   };
+
+  const expectRedirect = (...args: Array<unknown>) =>
+    waitFor(() => expect(mockedRedirect).toHaveBeenCalledWith(...args));
+
+  const expectGenericErrorRedirect = (reason: string) =>
+    expectRedirect(OUTCOME_ROUTE.GENERIC_ERROR, undefined, { reason });
+
   beforeEach(() => {
     jest.clearAllMocks();
     jest.resetAllMocks();
@@ -73,12 +84,7 @@ describe("Outcome page", () => {
   });
 
   it("shows loading and then outcome content on successful API response", async () => {
-    mockedGetSessionItem.mockImplementation((key: string) =>
-      key === "walletId" || key === "orderId" || key === "sessionToken"
-        ? { value: "test-value" }
-        : undefined
-    );
-
+    mockSessionItems(allSessionItems);
     mockedGetSessionWallet.mockResolvedValue({
       _tag: "Right",
       right: {
@@ -102,28 +108,128 @@ describe("Outcome page", () => {
     expect(screen.getByText("resultPage.continueToIO")).toBeInTheDocument();
   });
 
-  it("redirects with GENERIC_ERROR on missing session data", async () => {
-    mockedGetSessionItem.mockReturnValue(O.none);
+  it("redirects with all the MISSING_* reasons when no session data is stored", async () => {
+    mockSessionItems({});
 
     render(<Outcome />);
 
-    await assertGenericErrorRedirect();
+    await expectGenericErrorRedirect(
+      "MISSING_WALLET_ID,MISSING_ORDER_ID,MISSING_SESSION_TOKEN"
+    );
+    expect(mockedGetSessionWallet).not.toHaveBeenCalled();
   });
 
-  it("redirects with GENERIC_ERROR on failed API response", async () => {
-    mockedGetSessionItem.mockImplementation(() => ({ value: "test" }));
+  it.each([
+    ["walletId", ErrorReason.MISSING_WALLET_ID],
+    ["orderId", ErrorReason.MISSING_ORDER_ID],
+    ["sessionToken", ErrorReason.MISSING_SESSION_TOKEN]
+  ])(
+    "redirects with the specific reason when only %s is missing",
+    async (missing, reason) => {
+      const { [missing]: _removed, ...items } = allSessionItems as Record<
+        string,
+        string
+      >;
+      mockSessionItems(items);
 
+      render(<Outcome />);
+
+      await expectGenericErrorRedirect(reason);
+      expect(mockedGetSessionWallet).not.toHaveBeenCalled();
+    }
+  );
+
+  it("redirects with only the missing reasons when some data is missing", async () => {
+    mockSessionItems({ walletId: "my-wallet-id" });
+
+    render(<Outcome />);
+
+    await expectGenericErrorRedirect("MISSING_ORDER_ID,MISSING_SESSION_TOKEN");
+  });
+
+  it.each([
+    ErrorReason.MAX_RETRIES_REACHED,
+    ErrorReason.OUTCOME_TIMEOUT_OR_NETWORK,
+    ErrorReason.OUTCOME_DECODE_ERROR,
+    ErrorReason.OUTCOME_HTTP_ERROR
+  ])(
+    "redirects with GENERIC_ERROR and %s on failed API response",
+    async (reason) => {
+      mockSessionItems(allSessionItems);
+      mockedGetSessionWallet.mockResolvedValue({
+        _tag: "Left",
+        left: reason
+      });
+
+      render(<Outcome />);
+
+      await expectGenericErrorRedirect(reason);
+      expect(mockedGetSessionWallet).toHaveBeenCalledWith(
+        "my-wallet-id",
+        "my-order-id",
+        "my-token"
+      );
+    }
+  );
+
+  it("redirects with MISSING_OUTCOME when outcome is undefined", async () => {
+    mockSessionItems(allSessionItems);
     mockedGetSessionWallet.mockResolvedValue({
-      _tag: "Left",
-      left: new Error("Failed")
+      _tag: "Right",
+      right: {
+        outcome: undefined
+      }
     });
 
     render(<Outcome />);
 
-    await assertGenericErrorRedirect();
+    await expectGenericErrorRedirect(ErrorReason.MISSING_OUTCOME);
   });
+
+  it("falls back to GENERIC_ERROR when outcome is null", async () => {
+    mockSessionItems(allSessionItems);
+    mockedGetSessionWallet.mockResolvedValue({
+      _tag: "Right",
+      right: {
+        outcome: null
+      }
+    });
+
+    render(<Outcome />);
+
+    await expectRedirect(OUTCOME_ROUTE.GENERIC_ERROR, undefined, undefined);
+  });
+
+  it("redirects with outcome 0 and passes walletId, without error details", async () => {
+    mockSessionItems(allSessionItems);
+    mockedGetSessionWallet.mockResolvedValue({
+      _tag: "Right",
+      right: {
+        outcome: 0
+      }
+    });
+
+    render(<Outcome />);
+
+    await expectRedirect(0, "my-wallet-id", undefined);
+  });
+
+  it("redirects with the KO outcome from the backend, without error details", async () => {
+    mockSessionItems(allSessionItems);
+    mockedGetSessionWallet.mockResolvedValue({
+      _tag: "Right",
+      right: {
+        outcome: 8
+      }
+    });
+
+    render(<Outcome />);
+
+    await expectRedirect(8, undefined, undefined);
+  });
+
   it("calls redirect on button click", async () => {
-    mockedGetSessionItem.mockImplementation(() => ({ value: "test" }));
+    mockSessionItems(allSessionItems);
     mockedGetSessionWallet.mockResolvedValue({
       _tag: "Right",
       right: {
@@ -139,70 +245,30 @@ describe("Outcome page", () => {
 
     await userEvent.click(screen.getByText("resultPage.continueToIO"));
 
-    expect(mockedRedirect).toHaveBeenCalled();
+    expect(mockedRedirect).toHaveBeenCalledTimes(2);
+    expect(mockedRedirect).toHaveBeenLastCalledWith(1, undefined, undefined);
   });
-  it("falls back to GENERIC_ERROR when outcome is null", async () => {
-    mockedGetSessionItem.mockImplementation((key: string) =>
-      O.some({ value: `mock-${key}` })
-    );
 
+  it("resends the same error details on button click", async () => {
+    mockSessionItems(allSessionItems);
     mockedGetSessionWallet.mockResolvedValue({
-      _tag: "Right",
-      right: {
-        outcome: null
-      }
+      _tag: "Left",
+      left: ErrorReason.MAX_RETRIES_REACHED
     });
 
     render(<Outcome />);
 
     await waitFor(() =>
-      expect(mockedRedirect).toHaveBeenCalledWith(
-        OUTCOME_ROUTE.GENERIC_ERROR,
-        undefined
-      )
-    );
-  });
-  it("redirects with GENERIC_ERROR when outcome is undefined", async () => {
-    mockedGetSessionItem.mockImplementation((key: string) =>
-      O.some({ value: `mock-${key}` })
+      expect(screen.getByText("resultPage.continueToIO")).toBeInTheDocument()
     );
 
-    mockedGetSessionWallet.mockResolvedValue({
-      _tag: "Right",
-      right: {
-        outcome: undefined
-      }
-    });
+    await userEvent.click(screen.getByText("resultPage.continueToIO"));
 
-    render(<Outcome />);
-
-    await assertGenericErrorRedirect();
-  });
-  it("redirects with outcome 0 and passes walletId when it is present", async () => {
-    mockedGetSessionItem.mockImplementation((key: string) => {
-      if (key === "walletId") {
-        return O.some({ value: "my-wallet-id" });
-      }
-      if (key === "orderId") {
-        return O.some({ value: "mock-order-id" });
-      }
-      if (key === "sessionToken") {
-        return O.some({ value: "mock-token" });
-      }
-      return O.none; // fallback safeguard
-    });
-
-    mockedGetSessionWallet.mockResolvedValue({
-      _tag: "Right",
-      right: {
-        outcome: 0
-      }
-    });
-
-    render(<Outcome />);
-
-    await waitFor(() =>
-      expect(mockedRedirect).toHaveBeenCalledWith(0, "my-wallet-id")
+    expect(mockedRedirect).toHaveBeenCalledTimes(2);
+    expect(mockedRedirect).toHaveBeenLastCalledWith(
+      OUTCOME_ROUTE.GENERIC_ERROR,
+      undefined,
+      { reason: ErrorReason.MAX_RETRIES_REACHED }
     );
   });
 });

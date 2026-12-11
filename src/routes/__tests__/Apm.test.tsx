@@ -4,6 +4,7 @@ import "@testing-library/jest-dom";
 import * as E from "fp-ts/Either";
 import { getConfigOrThrow } from "../../config";
 import { OUTCOME_ROUTE } from "../models/routeModel";
+import { ErrorReason } from "../../utils/errors/errorReason";
 import Apm from "../Apm";
 
 // Mock translation hook
@@ -174,6 +175,60 @@ describe("Apm component", () => {
       expect(window.location.replace).toHaveBeenCalledWith(redirectUrl)
     );
   });
+
+  it.each([
+    [ErrorReason.SESSION_HTTP_ERROR, OUTCOME_ROUTE.AUTH_ERROR],
+    [ErrorReason.SESSION_TIMEOUT_OR_NETWORK, OUTCOME_ROUTE.GENERIC_ERROR]
+  ])(
+    "redirects with the reason %s and outcome %s when createSessionWallet fails",
+    async (reason, outcome) => {
+      (utils.storage.setSessionItem as jest.Mock).mockClear();
+      (utils.api.npg.getPspsForWallet as jest.Mock).mockResolvedValueOnce({
+        _tag: "Right",
+        right: {
+          bundleOptions: [
+            {
+              idPsp: "psp-1",
+              pspBusinessName: "PSP One",
+              taxPayerFee: 1.5
+            }
+          ]
+        }
+      });
+      (utils.api.npg.createSessionWallet as jest.Mock).mockResolvedValueOnce(
+        E.left({ reason, outcome })
+      );
+
+      await act(async () => {
+        render(<Apm />);
+      });
+      clickWithAct(
+        screen.getByRole("button", { name: "paypalPage.preamble.cta" })
+      );
+
+      await waitFor(() => screen.getByText("PSP One"));
+      clickWithAct(
+        screen.getByRole("radio", {
+          name: "PSP One paypalPage.pspInfoModal.info"
+        })
+      );
+      clickWithAct(
+        screen.getByRole("button", { name: "paypalPage.buttons.submit" })
+      );
+
+      await waitFor(() =>
+        expect(utils.url.redirectWithOutcome).toHaveBeenCalledWith(
+          outcome,
+          undefined,
+          { reason }
+        )
+      );
+      expect(utils.storage.setSessionItem).not.toHaveBeenCalledWith(
+        "orderId",
+        expect.anything()
+      );
+    }
+  );
 
   it("redirects to error page on failed PSP fetch", async () => {
     (utils.api.npg.getPspsForWallet as jest.Mock).mockResolvedValueOnce(
