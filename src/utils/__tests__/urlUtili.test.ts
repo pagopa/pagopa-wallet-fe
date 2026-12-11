@@ -76,3 +76,91 @@ describe("redirectToIoAppForPayment function utility", () => {
     });
   });
 });
+
+describe("KO redirect error details", () => {
+  const outcomesUrl = `${API_HOST}${WALLET_OUTCOME_BASEPATH}/wallets/outcomes`;
+  const contextualUrl = `${API_HOST}${WALLET_OUTCOME_BASEPATH}/wallets/contextual-onboard/outcomes`;
+
+  it("Appends the reason at the end of the outcomes url", () => {
+    redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
+      reason: "SESSION_HTTP_ERROR"
+    });
+    expect(global.location.href).toBe(
+      `${outcomesUrl}?outcome=1&reason=SESSION_HTTP_ERROR`
+    );
+  });
+
+  it("Appends the details after the walletId", () => {
+    redirectWithOutcome(OUTCOME_ROUTE.AUTH_ERROR, "12345", {
+      reason: "SESSION_HTTP_ERROR",
+      correlationId: "corr-id",
+      rptId: "rpt-id"
+    });
+    expect(global.location.href).toBe(
+      `${outcomesUrl}?outcome=14&walletId=12345&reason=SESSION_HTTP_ERROR&correlationId=corr-id&rptId=rpt-id`
+    );
+  });
+
+  it("Appends the details after the transactionId on the contextual url", () => {
+    redirectForPaymentWithContextualOnboarding(
+      "walletId",
+      OUTCOME_ROUTE.GENERIC_ERROR,
+      "transactionId",
+      { reason: "SDK_LOAD_ERROR" }
+    );
+    expect(global.location.href).toBe(
+      `${contextualUrl}?outcome=1&walletId=walletId&transactionId=transactionId&reason=SDK_LOAD_ERROR`
+    );
+  });
+
+  it("Encodes the values", () => {
+    redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
+      reason: "MISSING_ORDER_ID,MISSING_SESSION_TOKEN",
+      correlationId: "a b&c"
+    });
+    const { searchParams } = new URL(global.location.href);
+    expect(global.location.href).toContain(
+      "reason=MISSING_ORDER_ID%2CMISSING_SESSION_TOKEN&correlationId=a+b%26c"
+    );
+    expect(searchParams.get("reason")).toBe(
+      "MISSING_ORDER_ID,MISSING_SESSION_TOKEN"
+    );
+    expect(searchParams.get("correlationId")).toBe("a b&c");
+  });
+
+  it("Omits empty values and never duplicates the outcome", () => {
+    redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
+      reason: "SDK_BUILD_ERROR",
+      correlationId: "",
+      rptId: undefined
+    });
+    const { searchParams } = new URL(global.location.href);
+    expect(global.location.href).toBe(
+      `${outcomesUrl}?outcome=1&reason=SDK_BUILD_ERROR`
+    );
+    expect(searchParams.getAll("outcome")).toEqual(["1"]);
+  });
+
+  it("Adds nothing, not even a trailing '&', when every detail is empty", () => {
+    redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
+      reason: ""
+    });
+    expect(global.location.href).toBe(`${outcomesUrl}?outcome=1`);
+    redirectForPaymentWithContextualOnboarding(
+      "walletId",
+      OUTCOME_ROUTE.GENERIC_ERROR,
+      "transactionId",
+      { reason: "" }
+    );
+    expect(global.location.href).toBe(
+      `${contextualUrl}?outcome=1&walletId=walletId&transactionId=transactionId`
+    );
+  });
+
+  it("Keeps the details out of the fragment", () => {
+    redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
+      reason: "SDK_BUILD_ERROR"
+    });
+    expect(new URL(global.location.href).hash).toBe("");
+  });
+});

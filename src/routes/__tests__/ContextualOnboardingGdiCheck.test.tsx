@@ -25,10 +25,12 @@ const mockGetFragments = jest.fn().mockReturnValue({
   gdiIframeUrl: "http://localhost"
 });
 const mockGetBase64Fragment = jest.fn().mockReturnValue("https://iframe.url");
+const mockRedirectWithOutcome = jest.fn();
 jest.mock("../../utils/urlUtilities", () => ({
   getFragments: mockGetFragments,
   getBase64Fragment: mockGetBase64Fragment,
-  redirectToClient: jest.fn()
+  redirectToClient: jest.fn(),
+  redirectWithOutcome: mockRedirectWithOutcome
 }));
 
 const mockSetSessionItem = jest.fn();
@@ -61,7 +63,9 @@ afterAll(() => {
 });
 
 import ContextualOnboardingGdiCheckPage from "../ContextualOnboardingGdiCheck";
-import { ROUTE_FRAGMENT } from "../../routes/models/routeModel";
+import { OUTCOME_ROUTE, ROUTE_FRAGMENT } from "../../routes/models/routeModel";
+import { ErrorReason } from "../../utils/errors/errorReason";
+import { SdkBuild } from "../../hooks/useNpgSdk";
 
 describe("ContextualOnboardingGdiCheckPage", () => {
   beforeEach(() => {
@@ -84,5 +88,32 @@ describe("ContextualOnboardingGdiCheckPage", () => {
     expect(window.location.replace).toHaveBeenCalledWith(expectedPath);
 
     jest.useRealTimers();
+  });
+
+  it.each([
+    ErrorReason.SDK_LOAD_ERROR,
+    ErrorReason.SDK_BUILD_ERROR,
+    ErrorReason.SDK_CONFIRM_ERROR,
+    ErrorReason.SDK_UNEXPECTED_FLOW_STATE
+  ])("onBuildError => redirectWithOutcome GENERIC_ERROR with %s", (reason) => {
+    // eslint-disable-next-line functional/no-let
+    let sdkCallbacks: SdkBuild | undefined;
+    jest
+      .spyOn(require("../../hooks/useNpgSdk"), "useNpgSdk")
+      .mockImplementation((callbacks) => {
+        sdkCallbacks = callbacks as SdkBuild;
+        return { buildSdk, sdkReady: false };
+      });
+
+    render(<ContextualOnboardingGdiCheckPage />);
+    act(() => {
+      sdkCallbacks?.onBuildError(reason);
+    });
+
+    expect(mockRedirectWithOutcome).toHaveBeenCalledWith(
+      OUTCOME_ROUTE.GENERIC_ERROR,
+      undefined,
+      { reason }
+    );
   });
 });
