@@ -26,6 +26,7 @@ import { SessionInputDataTypePaypalEnum } from "../../generated/definitions/webv
 import paypalLogo from "../assets/icons/paypal.svg";
 import DrawerTransactionManager from "../components/drawers/DrawerTransactionManager";
 import DrawerPSP from "../components/drawers/DrawerPSP";
+import { ErrorReason } from "../utils/errors/errorReason";
 import { ROUTE_FRAGMENT, OUTCOME_ROUTE } from "./models/routeModel";
 
 const Apm = () => {
@@ -55,8 +56,10 @@ const Apm = () => {
     setDrawstatePSP(open);
   };
 
-  const redirectWithError = () =>
-    utils.url.redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR);
+  const redirectWithError = (reason: ErrorReason) =>
+    utils.url.redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
+      reason
+    });
 
   const { sessionToken, walletId } = utils.url.getFragments(
     ROUTE_FRAGMENT.SESSION_TOKEN,
@@ -74,7 +77,7 @@ const Apm = () => {
     setLoading(true);
     pipe(
       await utils.api.npg.getPspsForWallet(walletId, sessionToken),
-      E.match(redirectWithError, setList),
+      E.match(() => redirectWithError(ErrorReason.PSP_LIST_ERROR), setList),
       () => setLoading(false)
     );
   }, []);
@@ -106,7 +109,9 @@ const Apm = () => {
           pipe(
             O.fromNullable(sessionData.redirectUrl),
             O.map((url) => window.location.replace(url)),
-            O.getOrElse(redirectWithError)
+            O.getOrElse(() =>
+              redirectWithError(ErrorReason.MISSING_REDIRECT_URL)
+            )
           );
         }
       )

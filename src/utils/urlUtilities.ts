@@ -8,8 +8,6 @@ const {
 
 export interface OutcomeErrorDetails {
   reason: string;
-  correlationId?: string;
-  rptId?: string;
 }
 
 const errorDetailsToParam = (details?: OutcomeErrorDetails): string => {
@@ -17,7 +15,9 @@ const errorDetailsToParam = (details?: OutcomeErrorDetails): string => {
     return "";
   }
   const qp = new URLSearchParams();
-  Object.entries(details).forEach(([k, v]) => v && qp.append(k, v));
+  Object.entries(details)
+    .filter(([, v]) => !!v)
+    .forEach(([k, v]) => qp.append(k, v));
   const serialized = qp.toString();
   return serialized ? `&${serialized}` : "";
 };

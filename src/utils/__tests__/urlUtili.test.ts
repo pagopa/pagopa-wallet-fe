@@ -90,14 +90,12 @@ describe("KO redirect error details", () => {
     );
   });
 
-  it("Appends the details after the walletId", () => {
+  it("Appends the reason after the walletId", () => {
     redirectWithOutcome(OUTCOME_ROUTE.AUTH_ERROR, "12345", {
-      reason: "SESSION_HTTP_ERROR",
-      correlationId: "corr-id",
-      rptId: "rpt-id"
+      reason: "SESSION_HTTP_ERROR"
     });
     expect(global.location.href).toBe(
-      `${outcomesUrl}?outcome=14&walletId=12345&reason=SESSION_HTTP_ERROR&correlationId=corr-id&rptId=rpt-id`
+      `${outcomesUrl}?outcome=14&walletId=12345&reason=SESSION_HTTP_ERROR`
     );
   });
 
@@ -115,24 +113,20 @@ describe("KO redirect error details", () => {
 
   it("Encodes the values", () => {
     redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
-      reason: "MISSING_ORDER_ID,MISSING_SESSION_TOKEN",
-      correlationId: "a b&c"
+      reason: "MISSING_ORDER_ID,MISSING_SESSION_TOKEN"
     });
     const { searchParams } = new URL(global.location.href);
     expect(global.location.href).toContain(
-      "reason=MISSING_ORDER_ID%2CMISSING_SESSION_TOKEN&correlationId=a+b%26c"
+      "reason=MISSING_ORDER_ID%2CMISSING_SESSION_TOKEN"
     );
     expect(searchParams.get("reason")).toBe(
       "MISSING_ORDER_ID,MISSING_SESSION_TOKEN"
     );
-    expect(searchParams.get("correlationId")).toBe("a b&c");
   });
 
-  it("Omits empty values and never duplicates the outcome", () => {
+  it("Never duplicates the outcome", () => {
     redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
-      reason: "SDK_BUILD_ERROR",
-      correlationId: "",
-      rptId: undefined
+      reason: "SDK_BUILD_ERROR"
     });
     const { searchParams } = new URL(global.location.href);
     expect(global.location.href).toBe(
@@ -141,7 +135,7 @@ describe("KO redirect error details", () => {
     expect(searchParams.getAll("outcome")).toEqual(["1"]);
   });
 
-  it("Adds nothing, not even a trailing '&', when every detail is empty", () => {
+  it("Adds nothing, not even a trailing '&', when the reason is empty", () => {
     redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
       reason: ""
     });
