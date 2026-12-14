@@ -41,11 +41,31 @@ describe("NPG: get form fields", () => {
     );
   });
 
-  it("Returns SESSION_TIMEOUT_OR_NETWORK when the body is not JSON", async () => {
+  it("Returns SESSION_HTTP_ERROR, not a network error, on a 500 whose body is not JSON", async () => {
     mockResponse(null, 500);
     expect(await createSession()).toEqual(
       E.left({
-        reason: ErrorReason.SESSION_TIMEOUT_OR_NETWORK,
+        reason: ErrorReason.SESSION_HTTP_ERROR,
+        outcome: OUTCOME_ROUTE.GENERIC_ERROR
+      })
+    );
+  });
+
+  it("Returns SESSION_HTTP_ERROR with outcome 14 on a 401 whose body is not JSON", async () => {
+    mockResponse(null, 401);
+    expect(await createSession()).toEqual(
+      E.left({
+        reason: ErrorReason.SESSION_HTTP_ERROR,
+        outcome: OUTCOME_ROUTE.AUTH_ERROR
+      })
+    );
+  });
+
+  it("Returns SESSION_DECODE_ERROR on a 200 whose body is not JSON", async () => {
+    mockResponse("not json", 200);
+    expect(await createSession()).toEqual(
+      E.left({
+        reason: ErrorReason.SESSION_DECODE_ERROR,
         outcome: OUTCOME_ROUTE.GENERIC_ERROR
       })
     );
@@ -74,11 +94,11 @@ describe("NPG: get form fields", () => {
     );
   });
 
-  it("Returns SESSION_DECODE_ERROR on a status code not in the spec", async () => {
+  it("Returns SESSION_HTTP_ERROR on a status code not in the spec", async () => {
     mockResponse(JSON.stringify({}), 418);
     expect(await createSession()).toEqual(
       E.left({
-        reason: ErrorReason.SESSION_DECODE_ERROR,
+        reason: ErrorReason.SESSION_HTTP_ERROR,
         outcome: OUTCOME_ROUTE.GENERIC_ERROR
       })
     );

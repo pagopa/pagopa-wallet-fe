@@ -39,7 +39,8 @@ const ContextualOnboardingGdiCheck = () => {
   // Sdk Callbacks
   const onBuildError = (reason: ErrorReason) =>
     utils.url.redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
-      reason
+      reason,
+      transactionId
     });
   const onPaymentRedirect = (urlredirect: string) => {
     window.location.replace(urlredirect);

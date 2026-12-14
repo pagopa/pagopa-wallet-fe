@@ -113,7 +113,7 @@ describe("ContextualOnboardingGdiCheckPage", () => {
     expect(mockRedirectWithOutcome).toHaveBeenCalledWith(
       OUTCOME_ROUTE.GENERIC_ERROR,
       undefined,
-      { reason }
+      { reason, transactionId: "tx123" }
     );
   });
 });

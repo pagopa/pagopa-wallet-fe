@@ -35,10 +35,18 @@ function setSessionItem(key: SessionItems, value: string | OrderId | WalletId) {
 }
 
 /**
- * Removes the item, e.g. to drop data left by a previous attempt
+ * Removes the item, e.g. to drop data left by a previous attempt.
+ * Like setSessionItem it never throws: the storage can be unavailable
+ * (e.g. SecurityError when the browser blocks it).
  */
-const removeSessionItem = (item: SessionItems) =>
-  sessionStorage.removeItem(item as string);
+const removeSessionItem = (item: SessionItems) => {
+  try {
+    sessionStorage.removeItem(item as string);
+    return O.some(item);
+  } catch {
+    return O.none;
+  }
+};
 
 const isStateEmpty = (item: SessionItems) => O.isNone(getSessionItem(item));
 

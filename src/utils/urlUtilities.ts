@@ -8,6 +8,8 @@ const {
 
 export interface OutcomeErrorDetails {
   reason: string;
+  walletId?: string;
+  transactionId?: string;
 }
 
 const errorDetailsToParam = (details?: OutcomeErrorDetails): string => {

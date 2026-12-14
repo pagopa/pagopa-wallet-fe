@@ -56,9 +56,9 @@ const Outcome = () => {
     }
   };
 
-  const redirectWithError = (reason: string) => {
+  const redirectWithError = (reason: string, walletId?: string) => {
     // eslint-disable-next-line functional/immutable-data
-    errorDetailsRef.current = { reason };
+    errorDetailsRef.current = { reason, walletId };
     performRedirectToClient(OUTCOME_ROUTE.GENERIC_ERROR);
   };
 
@@ -76,7 +76,8 @@ const Outcome = () => {
                 [valueOf(walletId), ErrorReason.MISSING_WALLET_ID],
                 [valueOf(orderId), ErrorReason.MISSING_ORDER_ID],
                 [valueOf(sessionToken), ErrorReason.MISSING_SESSION_TOKEN]
-              ])
+              ]),
+              valueOf(walletId)
             ),
           async ({ walletId, orderId, sessionToken }) =>
             pipe(
@@ -85,13 +86,18 @@ const Outcome = () => {
                 orderId.value,
                 sessionToken.value
               ),
-              E.match(redirectWithError, ({ outcome }) =>
-                outcome === undefined
-                  ? redirectWithError(ErrorReason.MISSING_OUTCOME)
-                  : performRedirectToClient(
-                      outcome,
-                      outcome === 0 ? walletId?.value : undefined
-                    )
+              E.match(
+                (reason) => redirectWithError(reason, walletId.value),
+                ({ outcome }) =>
+                  outcome === undefined
+                    ? redirectWithError(
+                        ErrorReason.MISSING_OUTCOME,
+                        walletId.value
+                      )
+                    : performRedirectToClient(
+                        outcome,
+                        outcome === 0 ? walletId?.value : undefined
+                      )
               )
             )
         )

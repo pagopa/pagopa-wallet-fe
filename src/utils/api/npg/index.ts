@@ -38,14 +38,26 @@ const apiWalletClientWithoutPolling: WalletClient = createWalletClient({
   fetchApi: config.fetchWithTimeout
 });
 
-const apiWalletClientWithPolling = (
-  condition: (r: Response) => Promise<boolean>
-): WalletClient =>
-  createWalletClient({
+/**
+ * Wallet client that remembers the HTTP status of the last response. The
+ * generated client parses the body before returning it, so a body that is not
+ * JSON (e.g. an empty 401 or 500 from the gateway) makes it reject without the
+ * status: keeping it here avoids taking a received response for a network error.
+ */
+const walletClientTrackingStatus = (fetchApi: typeof fetch) => {
+  const tracked: { status?: number } = {};
+  const client = createWalletClient({
     baseUrl,
-    fetchApi: config.retryingFetch(condition),
-    basePath: WALLET_CONFIG_API_BASEPATH
+    basePath: WALLET_CONFIG_API_BASEPATH,
+    fetchApi: async (input, init) => {
+      const response = await fetchApi(input, init);
+      // eslint-disable-next-line functional/immutable-data
+      tracked.status = response.status;
+      return response;
+    }
   });
+  return { client, tracked };
+};
 
 /**
  * Error of the NPG session creation: the reason sent to IO and the outcome
@@ -61,34 +73,41 @@ const sessionWalletError = (
   outcome: OUTCOME_ROUTE = OUTCOME_ROUTE.GENERIC_ERROR
 ): SessionWalletError => ({ reason, outcome });
 
+// No response: timeout or network. A 200 that cannot be read: decode error.
+// Any other status: HTTP error, with outcome 14 on 401.
+const toSessionWalletError = (status?: number): SessionWalletError => {
+  if (status === undefined) {
+    return sessionWalletError(ErrorReason.SESSION_TIMEOUT_OR_NETWORK);
+  }
+  if (status === 200) {
+    return sessionWalletError(ErrorReason.SESSION_DECODE_ERROR);
+  }
+  return sessionWalletError(
+    ErrorReason.SESSION_HTTP_ERROR,
+    status === 401 ? OUTCOME_ROUTE.AUTH_ERROR : OUTCOME_ROUTE.GENERIC_ERROR
+  );
+};
+
 const createSessionWallet =
-  (client: WalletClient) =>
+  (fetchApi: typeof fetch) =>
   (
     bearerAuth: string,
     walletId: WalletId,
     body: SessionInputData
-  ): Promise<E.Either<SessionWalletError, SessionWalletCreateResponse>> =>
-    pipe(
+  ): Promise<E.Either<SessionWalletError, SessionWalletCreateResponse>> => {
+    const { client, tracked } = walletClientTrackingStatus(fetchApi);
+    const toError = () => toSessionWalletError(tracked.status);
+    return pipe(
       TE.tryCatch(
         () => client.createSessionWallet({ walletId, bearerAuth, body }),
-        () => sessionWalletError(ErrorReason.SESSION_TIMEOUT_OR_NETWORK)
+        toError
       ),
-      TE.chainEitherKW(
-        E.mapLeft(() => sessionWalletError(ErrorReason.SESSION_DECODE_ERROR))
-      ),
+      TE.chainEitherKW(E.mapLeft(toError)),
       TE.chainW((res) =>
-        res.status === 200
-          ? TE.right(res.value)
-          : TE.left(
-              sessionWalletError(
-                ErrorReason.SESSION_HTTP_ERROR,
-                res.status === 401
-                  ? OUTCOME_ROUTE.AUTH_ERROR
-                  : OUTCOME_ROUTE.GENERIC_ERROR
-              )
-            )
+        res.status === 200 ? TE.right(res.value) : TE.left(toError())
       )
     )();
+  };
 
 const validations =
   (client: WalletClient) =>
@@ -123,29 +142,60 @@ const validations =
         )
     );
 
+/**
+ * Polling condition: retry only a valid outcome that is not final yet. Any
+ * other response (HTTP error, unreadable body, final outcome) ends the polling
+ * and is classified by getSessionWallet.
+ */
+export const isOutcomePending = async (r: Response): Promise<boolean> => {
+  if (r.status !== 200) {
+    return false;
+  }
+  try {
+    return pipe(
+      // clone: the body of a Response can be read only once
+      SessionWalletRetrieveResponse.decode(await r.clone().json()),
+      E.exists(({ isFinalOutcome }) => !isFinalOutcome)
+    );
+  } catch {
+    return false;
+  }
+};
+
+const toOutcomeError = (status?: number, e?: unknown): ErrorReason => {
+  // the polling fetch rejects with "max-retries" when it never gets a final outcome
+  if (e === MaxRetries) {
+    return ErrorReason.MAX_RETRIES_REACHED;
+  }
+  if (status === undefined) {
+    return ErrorReason.OUTCOME_TIMEOUT_OR_NETWORK;
+  }
+  return status === 200
+    ? ErrorReason.OUTCOME_DECODE_ERROR
+    : ErrorReason.OUTCOME_HTTP_ERROR;
+};
+
 const getSessionWallet =
-  (client: WalletClient) =>
+  (fetchApi: typeof fetch) =>
   (
     walletId: WalletId,
     orderId: OrderId,
     bearerAuth: string
-  ): Promise<E.Either<ErrorReason, SessionWalletRetrieveResponse>> =>
-    pipe(
+  ): Promise<E.Either<ErrorReason, SessionWalletRetrieveResponse>> => {
+    const { client, tracked } = walletClientTrackingStatus(fetchApi);
+    return pipe(
       TE.tryCatch(
         () => client.getSessionWallet({ bearerAuth, walletId, orderId }),
-        // the polling fetch rejects with "max-retries" when it never gets a final outcome
-        (e) =>
-          e === MaxRetries
-            ? ErrorReason.MAX_RETRIES_REACHED
-            : ErrorReason.OUTCOME_TIMEOUT_OR_NETWORK
+        (e) => toOutcomeError(tracked.status, e)
       ),
-      TE.chainEitherKW(E.mapLeft(() => ErrorReason.OUTCOME_DECODE_ERROR)),
+      TE.chainEitherKW(E.mapLeft(() => toOutcomeError(tracked.status))),
       TE.chainW((res) =>
         res.status === 200
           ? TE.right(res.value)
-          : TE.left(ErrorReason.OUTCOME_HTTP_ERROR)
+          : TE.left(toOutcomeError(res.status))
       )
     )();
+  };
 
 const getPspsForWallet =
   (client: WalletClient) => async (walletId: string, walletToken: string) =>
@@ -169,15 +219,8 @@ export default {
    *  returns fields when the method is credit cards
    *  returns redirect url when method is apm
    */
-  createSessionWallet: createSessionWallet(apiWalletClientWithoutPolling),
+  createSessionWallet: createSessionWallet(config.fetchWithTimeout),
   validations: validations(apiWalletClientWithoutPolling),
-  getSessionWallet: getSessionWallet(
-    apiWalletClientWithPolling(async (r) => {
-      const { isFinalOutcome } = (await r
-        .clone() // this is becuase you only can consume Response.json() once
-        .json()) as SessionWalletRetrieveResponse;
-      return r.status !== 200 || !isFinalOutcome;
-    })
-  ),
+  getSessionWallet: getSessionWallet(config.retryingFetch(isOutcomePending)),
   getPspsForWallet: getPspsForWallet(apiWalletClientWithoutPolling)
 };

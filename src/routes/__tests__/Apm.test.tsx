@@ -220,7 +220,7 @@ describe("Apm component", () => {
         expect(utils.url.redirectWithOutcome).toHaveBeenCalledWith(
           outcome,
           undefined,
-          { reason }
+          { reason, walletId: "wallet123" }
         )
       );
       expect(utils.storage.setSessionItem).not.toHaveBeenCalledWith(
@@ -269,7 +269,7 @@ describe("Apm component", () => {
       expect(utils.url.redirectWithOutcome).toHaveBeenCalledWith(
         OUTCOME_ROUTE.GENERIC_ERROR,
         undefined,
-        { reason: ErrorReason.MISSING_REDIRECT_URL }
+        { reason: ErrorReason.MISSING_REDIRECT_URL, walletId: "wallet123" }
       )
     );
   });
@@ -291,7 +291,7 @@ describe("Apm component", () => {
       expect(utils.url.redirectWithOutcome).toHaveBeenCalledWith(
         OUTCOME_ROUTE.GENERIC_ERROR,
         undefined,
-        { reason: ErrorReason.PSP_LIST_ERROR }
+        { reason: ErrorReason.PSP_LIST_ERROR, walletId: "wallet123" }
       )
     );
   });

@@ -191,7 +191,7 @@ export default function IframeCardForm(props: IframeCardForm) {
           { reason }
         );
       }
-      utils.url.redirectWithOutcome(outcome, undefined, { reason });
+      utils.url.redirectWithOutcome(outcome, undefined, { reason, walletId });
     },
     [isPayment, walletId, transactionId]
   );

@@ -476,7 +476,7 @@ describe("IframeCardForm", () => {
         expect(redirectWithOutcomeMock).toHaveBeenCalledWith(
           outcome,
           undefined,
-          { reason }
+          { reason, walletId: "mockWalletId" }
         );
       });
       expect(
@@ -513,7 +513,10 @@ describe("IframeCardForm", () => {
     expect(redirectWithOutcomeMock).toHaveBeenCalledWith(
       "GENERIC_ERROR",
       undefined,
-      { reason: ErrorReason.SDK_CONFIRM_ERROR }
+      {
+        reason: ErrorReason.SDK_CONFIRM_ERROR,
+        walletId: "mockWalletId"
+      }
     );
     expect(window.location.replace).not.toHaveBeenCalledWith("/ERRORE");
   });
@@ -587,7 +590,10 @@ describe("IframeCardForm", () => {
     expect(redirectWithOutcomeMock).toHaveBeenCalledWith(
       "GENERIC_ERROR",
       undefined,
-      { reason: ErrorReason.SDK_LOAD_ERROR }
+      {
+        reason: ErrorReason.SDK_LOAD_ERROR,
+        walletId: "mockWalletId"
+      }
     );
     expect((global as any).Build).not.toHaveBeenCalled();
     errorSpy.mockRestore();

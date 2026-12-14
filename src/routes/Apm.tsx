@@ -56,11 +56,6 @@ const Apm = () => {
     setDrawstatePSP(open);
   };
 
-  const redirectWithError = (reason: ErrorReason) =>
-    utils.url.redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
-      reason
-    });
-
   const { sessionToken, walletId } = utils.url.getFragments(
     ROUTE_FRAGMENT.SESSION_TOKEN,
     ROUTE_FRAGMENT.WALLET_ID,
@@ -72,6 +67,12 @@ const Apm = () => {
     sessionToken
   );
   utils.storage.setSessionItem(utils.storage.SessionItems.walletId, walletId);
+
+  const redirectWithError = (reason: ErrorReason) =>
+    utils.url.redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
+      reason,
+      walletId
+    });
 
   const getPsps = React.useCallback(async () => {
     setLoading(true);
@@ -98,7 +99,10 @@ const Apm = () => {
       }),
       E.match(
         ({ reason, outcome }) =>
-          utils.url.redirectWithOutcome(outcome, undefined, { reason }),
+          utils.url.redirectWithOutcome(outcome, undefined, {
+            reason,
+            walletId
+          }),
         (response) => {
           const sessionData =
             response.sessionData as SessionWalletCreateResponseData2;

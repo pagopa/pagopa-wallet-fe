@@ -72,8 +72,11 @@ describe("Outcome page", () => {
   const expectRedirect = (...args: Array<unknown>) =>
     waitFor(() => expect(mockedRedirect).toHaveBeenCalledWith(...args));
 
-  const expectGenericErrorRedirect = (reason: string) =>
-    expectRedirect(OUTCOME_ROUTE.GENERIC_ERROR, undefined, { reason });
+  const expectGenericErrorRedirect = (reason: string, walletId?: string) =>
+    expectRedirect(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
+      reason,
+      walletId
+    });
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -134,7 +137,8 @@ describe("Outcome page", () => {
 
       render(<Outcome />);
 
-      await expectGenericErrorRedirect(reason);
+      // the walletId, when stored, is sent along to trace the attempt
+      await expectGenericErrorRedirect(reason, items.walletId);
       expect(mockedGetSessionWallet).not.toHaveBeenCalled();
     }
   );
@@ -144,7 +148,10 @@ describe("Outcome page", () => {
 
     render(<Outcome />);
 
-    await expectGenericErrorRedirect("MISSING_ORDER_ID,MISSING_SESSION_TOKEN");
+    await expectGenericErrorRedirect(
+      "MISSING_ORDER_ID,MISSING_SESSION_TOKEN",
+      "my-wallet-id"
+    );
   });
 
   it.each([
@@ -163,7 +170,7 @@ describe("Outcome page", () => {
 
       render(<Outcome />);
 
-      await expectGenericErrorRedirect(reason);
+      await expectGenericErrorRedirect(reason, "my-wallet-id");
       expect(mockedGetSessionWallet).toHaveBeenCalledWith(
         "my-wallet-id",
         "my-order-id",
@@ -183,7 +190,10 @@ describe("Outcome page", () => {
 
     render(<Outcome />);
 
-    await expectGenericErrorRedirect(ErrorReason.MISSING_OUTCOME);
+    await expectGenericErrorRedirect(
+      ErrorReason.MISSING_OUTCOME,
+      "my-wallet-id"
+    );
   });
 
   it("falls back to GENERIC_ERROR when outcome is null", async () => {
@@ -268,7 +278,7 @@ describe("Outcome page", () => {
     expect(mockedRedirect).toHaveBeenLastCalledWith(
       OUTCOME_ROUTE.GENERIC_ERROR,
       undefined,
-      { reason: ErrorReason.MAX_RETRIES_REACHED }
+      { reason: ErrorReason.MAX_RETRIES_REACHED, walletId: "my-wallet-id" }
     );
   });
 });
