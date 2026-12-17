@@ -9,15 +9,16 @@ enum SessionItems {
 }
 
 /**
- * Returns the current value associated with the given key
- * or empty string if the given key does not exist.
+ * Returns the current value associated with the given key, or none when the
+ * key does not exist or the storage is unavailable
  */
 const getSessionItem = (item: SessionItems) => {
-  const sessionItem = sessionStorage.getItem(item as string);
-  if (!sessionItem) {
+  try {
+    const sessionItem = sessionStorage.getItem(item as string);
+    return sessionItem ? O.some({ key: item, value: sessionItem }) : O.none;
+  } catch {
     return O.none;
   }
-  return O.some({ key: item, value: sessionItem });
 };
 
 /**
@@ -50,7 +51,13 @@ const removeSessionItem = (item: SessionItems) => {
 
 const isStateEmpty = (item: SessionItems) => O.isNone(getSessionItem(item));
 
-const clearStorage = () => sessionStorage.clear();
+const clearStorage = () => {
+  try {
+    sessionStorage.clear();
+  } catch {
+    // storage unavailable
+  }
+};
 
 export default {
   isStateEmpty,

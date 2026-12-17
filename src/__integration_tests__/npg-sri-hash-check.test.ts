@@ -71,8 +71,6 @@ describe("Check that NPG SDK is loaded successfully for with valid SRI hash", ()
     expect(consoleErrors.some((e) => /NPG SDK failed to load or failed SRI validation; SDK not loaded/i.test(e))).toBe(true);
 
     // the SDK has not been executed: its Build global is not defined.
-    // The SDK declares `class Build`, a global binding that is not a window property,
-    // so it is read by evaluating the expression in the page global scope
     expect(await page.evaluate('typeof Build')).toBe('undefined');
   })
 });
