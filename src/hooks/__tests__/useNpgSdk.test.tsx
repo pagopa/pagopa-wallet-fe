@@ -10,6 +10,7 @@
 import React from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useNpgSdk } from "../useNpgSdk";
+import { ErrorReason } from "../../utils/errors/errorReason";
 
 const SDK_URL = "http://localhost/sdk";
 const INTEGRITY_URL = "http://localhost/sdk.integrity.json";
@@ -219,5 +220,149 @@ describe("useNpgSdk loader (SRI)", () => {
 
     expect(result.current.sdkReady).toBe(false);
     expect(result.current.sdkError).toBe(true);
+  });
+});
+
+describe("useNpgSdk onBuildError reasons", () => {
+  const mockIntegrityHash = () => {
+    (global as any).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ integrityHash: "sha384-abc123" })
+    });
+  };
+
+  // let pending promises and effects settle
+  const flush = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+  beforeEach(() => {
+    document.head.innerHTML = "";
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    mockIntegrityUrl = INTEGRITY_URL;
+    jest.restoreAllMocks();
+    delete (global as any).fetch;
+    delete (global as any).Build;
+  });
+
+  it("reports SDK_LOAD_ERROR once when the integrity fetch fails", async () => {
+    (global as any).fetch = jest.fn().mockRejectedValue(new Error("network"));
+    const onBuildError = jest.fn();
+
+    renderHook(() => useNpgSdk({ onBuildError }));
+
+    await waitFor(() => expect(onBuildError).toHaveBeenCalled());
+    await flush();
+    expect(onBuildError).toHaveBeenCalledTimes(1);
+    expect(onBuildError).toHaveBeenCalledWith(ErrorReason.SDK_LOAD_ERROR);
+  });
+
+  it.each([
+    ["SRI", INTEGRITY_URL],
+    ["legacy", ""]
+  ])(
+    "reports SDK_LOAD_ERROR once when the script fails to load in %s mode",
+    async (_label, integrityUrl) => {
+      mockIntegrityUrl = integrityUrl;
+      mockIntegrityHash();
+      const onBuildError = jest.fn();
+
+      renderHook(() => useNpgSdk({ onBuildError }));
+
+      await waitFor(() => expect(getNpgScript()).not.toBeNull());
+      act(() => {
+        getNpgScript()?.dispatchEvent(new Event("error"));
+      });
+      expect(onBuildError).toHaveBeenCalledTimes(1);
+      expect(onBuildError).toHaveBeenCalledWith(ErrorReason.SDK_LOAD_ERROR);
+    }
+  );
+
+  it("reports SDK_LOAD_ERROR once under StrictMode when the integrity fetch fails", async () => {
+    (global as any).fetch = jest.fn().mockRejectedValue(new Error("network"));
+    const onBuildError = jest.fn();
+
+    renderHook(() => useNpgSdk({ onBuildError }), {
+      wrapper: StrictModeWrapper
+    });
+
+    await waitFor(() => expect(onBuildError).toHaveBeenCalled());
+    await flush();
+    // the cancelled StrictMode run fails too, but must not report
+    expect((global as any).fetch).toHaveBeenCalledTimes(2);
+    expect(onBuildError).toHaveBeenCalledTimes(1);
+    expect(onBuildError).toHaveBeenCalledWith(ErrorReason.SDK_LOAD_ERROR);
+  });
+
+  it("does not report after unmount", async () => {
+    mockIntegrityHash();
+    const onBuildError = jest.fn();
+
+    const { unmount } = renderHook(() => useNpgSdk({ onBuildError }));
+
+    await waitFor(() => expect(getNpgScript()).not.toBeNull());
+    unmount();
+    getNpgScript()?.dispatchEvent(new Event("error"));
+    expect(onBuildError).not.toHaveBeenCalled();
+  });
+
+  it("does not report when unmounted while the integrity fetch is pending", async () => {
+    // eslint-disable-next-line functional/no-let
+    let rejectFetch: ((e: Error) => void) | undefined;
+    (global as any).fetch = jest.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectFetch = reject;
+        })
+    );
+    const onBuildError = jest.fn();
+
+    const { unmount } = renderHook(() => useNpgSdk({ onBuildError }));
+
+    unmount();
+    rejectFetch?.(new Error("network"));
+    await flush();
+    expect(onBuildError).not.toHaveBeenCalled();
+  });
+
+  it("reports to the latest onBuildError callback", async () => {
+    mockIntegrityHash();
+    const firstCallback = jest.fn();
+    const latestCallback = jest.fn();
+
+    const { rerender } = renderHook(
+      ({ onBuildError }) => useNpgSdk({ onBuildError }),
+      { initialProps: { onBuildError: firstCallback } }
+    );
+
+    await waitFor(() => expect(getNpgScript()).not.toBeNull());
+    rerender({ onBuildError: latestCallback });
+    act(() => {
+      getNpgScript()?.dispatchEvent(new Event("error"));
+    });
+    expect(firstCallback).not.toHaveBeenCalled();
+    expect(latestCallback).toHaveBeenCalledWith(ErrorReason.SDK_LOAD_ERROR);
+  });
+
+  it("reports SDK_BUILD_ERROR when the SDK Build throws", async () => {
+    mockIntegrityHash();
+    (global as any).Build = jest.fn(() => {
+      throw new Error("build failed");
+    });
+    const onBuildError = jest.fn();
+
+    const { result } = renderHook(() => useNpgSdk({ onBuildError }));
+
+    await waitFor(() => expect(getNpgScript()).not.toBeNull());
+    act(() => {
+      getNpgScript()?.dispatchEvent(new Event("load"));
+    });
+    expect(result.current.buildSdk()).toBeUndefined();
+    expect(onBuildError).toHaveBeenCalledTimes(1);
+    expect(onBuildError).toHaveBeenCalledWith(ErrorReason.SDK_BUILD_ERROR);
   });
 });

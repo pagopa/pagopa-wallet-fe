@@ -2,6 +2,7 @@ import createBuildInstance from "../buildConfig";
 import { NpgFlowState } from "../../features/onboard/models/npgModel";
 import { IdFields } from "../../features/onboard/components/types";
 import { NpgEvtDataErroCode } from "../../features/onboard/models/npgModel";
+import { ErrorReason } from "../errors/errorReason";
 
 const mockBuildConfig = {
   onChange: jest.fn(),
@@ -65,14 +66,16 @@ describe("BuildConfigHandler Module", () => {
   });
 
   describe("onConfirmError", () => {
-    it("should call onBuildError callback", () => {
+    it("should call onBuildError with SDK_CONFIRM_ERROR", () => {
       const evtData = {
         id: IdFields.CARD_NUMBER,
         errorCode: NpgEvtDataErroCode.HF0001,
         errorMessage: "error occurred"
       };
       instance.onConfirmError(evtData);
-      expect(mockBuildConfig.onBuildError).toHaveBeenCalled();
+      expect(mockBuildConfig.onBuildError).toHaveBeenCalledWith(
+        ErrorReason.SDK_CONFIRM_ERROR
+      );
     });
   });
 
@@ -105,9 +108,11 @@ describe("BuildConfigHandler Module", () => {
       );
     });
 
-    it("should call onBuildError for an unknown state", () => {
+    it("should call onBuildError with SDK_UNEXPECTED_FLOW_STATE for an unknown state", () => {
       instance.onBuildFlowStateChange(mockEvtData, "UNKNOWN_STATE" as any);
-      expect(mockBuildConfig.onBuildError).toHaveBeenCalled();
+      expect(mockBuildConfig.onBuildError).toHaveBeenCalledWith(
+        ErrorReason.SDK_UNEXPECTED_FLOW_STATE
+      );
     });
   });
 

@@ -1,11 +1,12 @@
 /* eslint-disable functional/immutable-data */
 import * as E from "fp-ts/Either";
 import * as TE from "fp-ts/TaskEither";
-import { TransientError } from "@pagopa/ts-commons/lib/tasks";
+import { MaxRetries, TransientError } from "@pagopa/ts-commons/lib/tasks";
 import { retryLogicOnPromisePredicate } from "../api/config";
 import pm from "../api/pm";
-import npg from "../api/npg";
+import npg, { isOutcomePending } from "../api/npg";
 import { ErrorsType } from "../errors/errorsModel";
+import { ErrorReason } from "../errors/errorReason";
 import {
   walletRequest,
   sessionToken,
@@ -224,22 +225,124 @@ describe("NPG Credit Card: getSessionWallet", () => {
     expect(result).toEqual(E.right(getSessionWalletResponse));
   });
 
-  it("Return an instance of Task.left with the error", async () => {
+  it("Returns OUTCOME_TIMEOUT_OR_NETWORK when the promise rejects", async () => {
     global.fetch = jest.fn(() => Promise.reject());
     const result = await npg.getSessionWallet(walletId, orderId, "1234");
 
-    expect(result).toEqual(E.left(ErrorsType.GENERIC_ERROR));
+    expect(result).toEqual(E.left(ErrorReason.OUTCOME_TIMEOUT_OR_NETWORK));
   });
 
-  it("Redirect an 401", async () => {
-    const response = new Response(JSON.stringify({}), {
-      status: 401
-    });
+  it("Returns MAX_RETRIES_REACHED when the polling never gets a final outcome", async () => {
+    global.fetch = jest.fn(() => Promise.reject(MaxRetries));
+    const result = await npg.getSessionWallet(walletId, orderId, "1234");
 
+    expect(result).toEqual(E.left(ErrorReason.MAX_RETRIES_REACHED));
+  });
+
+  it("Returns OUTCOME_DECODE_ERROR when the response is not conform", async () => {
+    const response = new Response(JSON.stringify({ orderId: 1 }), {
+      status: 200
+    });
     global.fetch = jest.fn(() => Promise.resolve(response));
     const result = await npg.getSessionWallet(walletId, orderId, "1234");
-    expect(result).toEqual(E.left(ErrorsType.GENERIC_ERROR));
-    expect(global.location.href).toContain("outcome=14");
+
+    expect(result).toEqual(E.left(ErrorReason.OUTCOME_DECODE_ERROR));
+  });
+
+  it.each([401, 404, 500])(
+    "Returns OUTCOME_HTTP_ERROR without redirecting on status code %s",
+    async (status) => {
+      window.location.assign("http://localhost/");
+      const response = new Response(JSON.stringify({}), { status });
+      global.fetch = jest.fn(() => Promise.resolve(response));
+      const result = await npg.getSessionWallet(walletId, orderId, "1234");
+
+      expect(result).toEqual(E.left(ErrorReason.OUTCOME_HTTP_ERROR));
+      expect(global.location.href).toBe("http://localhost/");
+    }
+  );
+});
+
+describe("NPG Credit Card: getSessionWallet with a body that is not JSON", () => {
+  it("Returns OUTCOME_HTTP_ERROR, not a network error, on a 500", async () => {
+    global.fetch = jest.fn(() =>
+      Promise.resolve(new Response(null, { status: 500 }))
+    );
+    const result = await npg.getSessionWallet(walletId, orderId, "1234");
+
+    expect(result).toEqual(E.left(ErrorReason.OUTCOME_HTTP_ERROR));
+  });
+
+  it("Returns OUTCOME_DECODE_ERROR on a 200", async () => {
+    global.fetch = jest.fn(() =>
+      Promise.resolve(new Response("not json", { status: 200 }))
+    );
+    const result = await npg.getSessionWallet(walletId, orderId, "1234");
+
+    expect(result).toEqual(E.left(ErrorReason.OUTCOME_DECODE_ERROR));
+  });
+});
+
+describe("isOutcomePending: polling condition of getSessionWallet", () => {
+  const pending = JSON.stringify({
+    ...getSessionWalletResponse,
+    isFinalOutcome: false
+  });
+
+  it("Is true only for a valid outcome that is not final yet", async () => {
+    expect(await isOutcomePending(new Response(pending, { status: 200 }))).toBe(
+      true
+    );
+  });
+
+  it.each([
+    ["a final outcome", getSessionWalletResponseBody, 200],
+    ["a body not conform", JSON.stringify({ orderId: 1 }), 200],
+    ["a body that is not JSON", "not json", 200],
+    ["a 401, even with a pending body", pending, 401],
+    ["a 404, even with a pending body", pending, 404],
+    ["a 500, even with a pending body", pending, 500]
+  ])("Is false for %s", async (_, body, status) => {
+    expect(await isOutcomePending(new Response(body, { status }))).toBe(false);
+  });
+});
+
+describe("getSessionWallet polling through the retrying fetch", () => {
+  const { retryingFetch } = jest.requireActual("../api/config").default;
+  const pending = JSON.stringify({
+    ...getSessionWalletResponse,
+    isFinalOutcome: false
+  });
+  const poll = () =>
+    retryingFetch(isOutcomePending, 1)("http://localhost/outcome");
+
+  it("Retries a pending outcome until it is final", async () => {
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce(new Response(pending, { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(getSessionWalletResponseBody, { status: 200 })
+      );
+
+    const response = await poll();
+
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(await response.json()).toEqual(getSessionWalletResponse);
+  });
+
+  it.each([
+    ["an HTTP error", null, 500],
+    ["a body that is not JSON", "not json", 200],
+    ["a body not conform", JSON.stringify({ orderId: 1 }), 200]
+  ])("Stops at once on %s", async (_, body, status) => {
+    global.fetch = jest.fn(() =>
+      Promise.resolve(new Response(body, { status }))
+    );
+
+    const response = await poll();
+
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(status);
   });
 });
 

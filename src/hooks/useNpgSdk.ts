@@ -1,14 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import createBuildConfig from "../utils/buildConfig";
 import { getConfigOrThrow } from "../config";
 import { FieldId, FieldStatus } from "../features/onboard/components/types";
+import { ErrorReason } from "../utils/errors/errorReason";
 
 export type SdkBuild = {
   onChange?: (field: FieldId, fieldStatus: FieldStatus) => void;
   onReadyForPayment?: () => void;
   onPaymentComplete?: () => void;
   onPaymentRedirect?: (urlRedirect: string) => void;
-  onBuildError: () => void;
+  onBuildError: (reason: ErrorReason) => void;
   onAllFieldsLoaded?: () => void;
 };
 
@@ -40,9 +41,12 @@ export const useNpgSdk = ({
   onAllFieldsLoaded = () => null
 }: SdkBuild) => {
   const [sdkReady, setSdkReady] = useState(false);
-  // SDK cannot be used (hash not fetched, load or SRI error). No Build exists
-  // to report it through onBuildError, so the caller decides how to exit
+  // SDK cannot be used (hash not fetched, load or SRI error): flagged here and
+  // reported through onBuildError(SDK_LOAD_ERROR), like any other SDK failure
   const [sdkError, setSdkError] = useState(false);
+  const onBuildErrorRef = useRef(onBuildError);
+  // eslint-disable-next-line functional/immutable-data
+  onBuildErrorRef.current = onBuildError;
 
   const createBuild = (): typeof Build => {
     try {
@@ -57,7 +61,7 @@ export const useNpgSdk = ({
         })
       );
     } catch (_e) {
-      onBuildError();
+      onBuildError(ErrorReason.SDK_BUILD_ERROR);
     }
   };
 
@@ -66,6 +70,14 @@ export const useNpgSdk = ({
     // otherwise the SDK is evaluated twice and redeclares its globals.
     // eslint-disable-next-line functional/no-let
     let cancelled = false;
+
+    const reportLoadError = () => {
+      if (!cancelled) {
+        setSdkError(true);
+        onBuildErrorRef.current(ErrorReason.SDK_LOAD_ERROR);
+      }
+    };
+
     /**
      * NPG SDK loader, the single place where the SDK is injected. Two modes
      * selected by WALLET_NPG_SDK_INTEGRITY_URL (same semantics as checkout-fe):
@@ -73,8 +85,8 @@ export const useNpgSdk = ({
      * - set: fetch the published hash and load the SDK with `integrity` +
      *   `crossorigin="anonymous"` (the SDK is self-hosted on the platform CDN,
      *   cross-origin, so SRI needs CORS). Fail closed: no hash, no SDK, so
-     *   `sdkReady` stays false, `sdkError` is set and no payment can use an
-     *   unvalidated SDK.
+     *   `sdkReady` stays false, `sdkError` is set, onBuildError(SDK_LOAD_ERROR)
+     *   is called and no payment can use an unvalidated SDK.
      * - empty: load the SDK from Nexi with no integrity (Nexi publishes no hash
      *   and sends no CORS). To disable SRI: blank the integrity URL, restore the
      *   Nexi SDK URL and redeploy.
@@ -85,7 +97,7 @@ export const useNpgSdk = ({
       npgScriptEl.setAttribute("type", "text/javascript");
       npgScriptEl.setAttribute("charset", "UTF-8");
       npgScriptEl.addEventListener("load", () => setSdkReady(true));
-      npgScriptEl.addEventListener("error", () => setSdkError(true));
+      npgScriptEl.addEventListener("error", reportLoadError);
       return npgScriptEl;
     };
 
@@ -128,7 +140,7 @@ export const useNpgSdk = ({
       } catch (error) {
         // eslint-disable-next-line no-console
         console.error("Failed to load NPG SDK with integrity:", error);
-        setSdkError(true);
+        reportLoadError();
       }
     };
 
