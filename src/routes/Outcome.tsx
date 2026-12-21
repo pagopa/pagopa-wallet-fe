@@ -8,7 +8,20 @@ import { useTranslation } from "react-i18next";
 import PageContainer from "../components/commons/PageContainer";
 import utils from "../utils";
 import { getConfigOrThrow } from "../config";
+import {
+  ErrorReason,
+  getMissingParamsReason
+} from "../utils/errors/errorReason";
+import { OutcomeErrorDetails } from "../utils/urlUtilities";
 import { OUTCOME_ROUTE } from "./models/routeModel";
+
+// Value of a session item, undefined when missing
+const valueOf = (item: O.Option<{ value: string }>) =>
+  pipe(
+    item,
+    O.map(({ value }) => value),
+    O.toUndefined
+  );
 
 const Outcome = () => {
   const { t } = useTranslation();
@@ -18,6 +31,10 @@ const Outcome = () => {
     OUTCOME_ROUTE | number | null
   >(null);
   const config = getConfigOrThrow();
+  // Kept across re-renders so the "continue to IO" button resends the same details
+  const errorDetailsRef = React.useRef<OutcomeErrorDetails | undefined>(
+    undefined
+  );
 
   const performRedirectToClient = (
     newOutcome?: OUTCOME_ROUTE | number,
@@ -27,7 +44,8 @@ const Outcome = () => {
     const outcome = newOutcome != null ? newOutcome : outcomeState;
     utils.url.redirectWithOutcome(
       outcome != null ? outcome : OUTCOME_ROUTE.GENERIC_ERROR,
-      walletId
+      walletId,
+      errorDetailsRef.current
     );
     // if is new outcome, update state after timeout
     if (newOutcome != null) {
@@ -38,6 +56,12 @@ const Outcome = () => {
     }
   };
 
+  const redirectWithError = (reason: string, walletId?: string) => {
+    // eslint-disable-next-line functional/immutable-data
+    errorDetailsRef.current = { reason, walletId };
+    performRedirectToClient(OUTCOME_ROUTE.GENERIC_ERROR);
+  };
+
   useEffect(() => {
     void (async () => {
       const walletId = getSessionItem(SessionItems.walletId);
@@ -46,7 +70,15 @@ const Outcome = () => {
       pipe(
         sequenceS(O.option)({ walletId, orderId, sessionToken }),
         O.match(
-          () => performRedirectToClient(OUTCOME_ROUTE.GENERIC_ERROR),
+          () =>
+            redirectWithError(
+              getMissingParamsReason([
+                [valueOf(walletId), ErrorReason.MISSING_WALLET_ID],
+                [valueOf(orderId), ErrorReason.MISSING_ORDER_ID],
+                [valueOf(sessionToken), ErrorReason.MISSING_SESSION_TOKEN]
+              ]),
+              valueOf(walletId)
+            ),
           async ({ walletId, orderId, sessionToken }) =>
             pipe(
               await utils.api.npg.getSessionWallet(
@@ -55,14 +87,17 @@ const Outcome = () => {
                 sessionToken.value
               ),
               E.match(
-                () => performRedirectToClient(OUTCOME_ROUTE.GENERIC_ERROR),
+                (reason) => redirectWithError(reason, walletId.value),
                 ({ outcome }) =>
-                  performRedirectToClient(
-                    outcome === undefined
-                      ? OUTCOME_ROUTE.GENERIC_ERROR
-                      : outcome,
-                    outcome === 0 ? walletId?.value : undefined
-                  )
+                  outcome === undefined
+                    ? redirectWithError(
+                        ErrorReason.MISSING_OUTCOME,
+                        walletId.value
+                      )
+                    : performRedirectToClient(
+                        outcome,
+                        outcome === 0 ? walletId?.value : undefined
+                      )
               )
             )
         )

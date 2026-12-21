@@ -3,6 +3,7 @@ import storage from "../storage";
 const {
   setSessionItem,
   getSessionItem,
+  removeSessionItem,
   clearStorage,
   isStateEmpty,
   SessionItems
@@ -33,5 +34,36 @@ describe("Storage utilties:", () => {
 
   it("clearStorage works correctly", () => {
     expect(isStateEmpty(SessionItems.orderId)).toBeTruthy();
+  });
+});
+
+describe("Storage utilities with the storage blocked by the browser:", () => {
+  const blocked = () => {
+    throw new DOMException("The operation is insecure.", "SecurityError");
+  };
+
+  beforeEach(() => {
+    (["getItem", "setItem", "removeItem", "clear"] as const).forEach((method) =>
+      jest.spyOn(Storage.prototype, method).mockImplementation(blocked)
+    );
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("getSessionItem returns none instead of throwing", () => {
+    expect(getSessionItem(SessionItems.orderId)).toEqual(O.none);
+    expect(isStateEmpty(SessionItems.orderId)).toBeTruthy();
+  });
+
+  it("setSessionItem returns none instead of throwing", () => {
+    expect(setSessionItem(SessionItems.orderId, "1234")).toEqual(O.none);
+  });
+
+  it("removeSessionItem returns none instead of throwing", () => {
+    expect(removeSessionItem(SessionItems.orderId)).toEqual(O.none);
+  });
+
+  it("clearStorage does not throw", () => {
+    expect(() => clearStorage()).not.toThrow();
   });
 });

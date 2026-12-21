@@ -26,6 +26,7 @@ import { SessionInputDataTypePaypalEnum } from "../../generated/definitions/webv
 import paypalLogo from "../assets/icons/paypal.svg";
 import DrawerTransactionManager from "../components/drawers/DrawerTransactionManager";
 import DrawerPSP from "../components/drawers/DrawerPSP";
+import { ErrorReason } from "../utils/errors/errorReason";
 import { ROUTE_FRAGMENT, OUTCOME_ROUTE } from "./models/routeModel";
 
 const Apm = () => {
@@ -55,9 +56,6 @@ const Apm = () => {
     setDrawstatePSP(open);
   };
 
-  const redirectWithError = () =>
-    utils.url.redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR);
-
   const { sessionToken, walletId } = utils.url.getFragments(
     ROUTE_FRAGMENT.SESSION_TOKEN,
     ROUTE_FRAGMENT.WALLET_ID,
@@ -70,11 +68,17 @@ const Apm = () => {
   );
   utils.storage.setSessionItem(utils.storage.SessionItems.walletId, walletId);
 
+  const redirectWithError = (reason: ErrorReason) =>
+    utils.url.redirectWithOutcome(OUTCOME_ROUTE.GENERIC_ERROR, undefined, {
+      reason,
+      walletId
+    });
+
   const getPsps = React.useCallback(async () => {
     setLoading(true);
     pipe(
       await utils.api.npg.getPspsForWallet(walletId, sessionToken),
-      E.match(redirectWithError, setList),
+      E.match(() => redirectWithError(ErrorReason.PSP_LIST_ERROR), setList),
       () => setLoading(false)
     );
   }, []);
@@ -93,19 +97,28 @@ const Apm = () => {
         paymentMethodType: SessionInputDataTypePaypalEnum.paypal,
         pspId: selectedIdPsp
       }),
-      E.match(redirectWithError, (response) => {
-        const sessionData =
-          response.sessionData as SessionWalletCreateResponseData2;
-        utils.storage.setSessionItem(
-          utils.storage.SessionItems.orderId,
-          response.orderId
-        );
-        pipe(
-          O.fromNullable(sessionData.redirectUrl),
-          O.map((url) => window.location.replace(url)),
-          O.getOrElse(redirectWithError)
-        );
-      })
+      E.match(
+        ({ reason, outcome }) =>
+          utils.url.redirectWithOutcome(outcome, undefined, {
+            reason,
+            walletId
+          }),
+        (response) => {
+          const sessionData =
+            response.sessionData as SessionWalletCreateResponseData2;
+          utils.storage.setSessionItem(
+            utils.storage.SessionItems.orderId,
+            response.orderId
+          );
+          pipe(
+            O.fromNullable(sessionData.redirectUrl),
+            O.map((url) => window.location.replace(url)),
+            O.getOrElse(() =>
+              redirectWithError(ErrorReason.MISSING_REDIRECT_URL)
+            )
+          );
+        }
+      )
     );
   };
 

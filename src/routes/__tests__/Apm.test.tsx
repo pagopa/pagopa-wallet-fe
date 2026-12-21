@@ -4,6 +4,7 @@ import "@testing-library/jest-dom";
 import * as E from "fp-ts/Either";
 import { getConfigOrThrow } from "../../config";
 import { OUTCOME_ROUTE } from "../models/routeModel";
+import { ErrorReason } from "../../utils/errors/errorReason";
 import Apm from "../Apm";
 
 // Mock translation hook
@@ -175,7 +176,106 @@ describe("Apm component", () => {
     );
   });
 
-  it("redirects to error page on failed PSP fetch", async () => {
+  it.each([
+    [ErrorReason.SESSION_HTTP_ERROR, OUTCOME_ROUTE.AUTH_ERROR],
+    [ErrorReason.SESSION_TIMEOUT_OR_NETWORK, OUTCOME_ROUTE.GENERIC_ERROR]
+  ])(
+    "redirects with the reason %s and outcome %s when createSessionWallet fails",
+    async (reason, outcome) => {
+      (utils.storage.setSessionItem as jest.Mock).mockClear();
+      (utils.api.npg.getPspsForWallet as jest.Mock).mockResolvedValueOnce({
+        _tag: "Right",
+        right: {
+          bundleOptions: [
+            {
+              idPsp: "psp-1",
+              pspBusinessName: "PSP One",
+              taxPayerFee: 1.5
+            }
+          ]
+        }
+      });
+      (utils.api.npg.createSessionWallet as jest.Mock).mockResolvedValueOnce(
+        E.left({ reason, outcome })
+      );
+
+      await act(async () => {
+        render(<Apm />);
+      });
+      clickWithAct(
+        screen.getByRole("button", { name: "paypalPage.preamble.cta" })
+      );
+
+      await waitFor(() => screen.getByText("PSP One"));
+      clickWithAct(
+        screen.getByRole("radio", {
+          name: "PSP One paypalPage.pspInfoModal.info"
+        })
+      );
+      clickWithAct(
+        screen.getByRole("button", { name: "paypalPage.buttons.submit" })
+      );
+
+      await waitFor(() =>
+        expect(utils.url.redirectWithOutcome).toHaveBeenCalledWith(
+          outcome,
+          undefined,
+          { reason, walletId: "wallet123" }
+        )
+      );
+      expect(utils.storage.setSessionItem).not.toHaveBeenCalledWith(
+        "orderId",
+        expect.anything()
+      );
+    }
+  );
+
+  it("redirects with the reason MISSING_REDIRECT_URL when the session has no redirectUrl", async () => {
+    (utils.url.redirectWithOutcome as jest.Mock).mockClear();
+    (utils.api.npg.getPspsForWallet as jest.Mock).mockResolvedValueOnce({
+      _tag: "Right",
+      right: {
+        bundleOptions: [
+          {
+            idPsp: "psp-1",
+            pspBusinessName: "PSP One",
+            taxPayerFee: 1.5
+          }
+        ]
+      }
+    });
+    (utils.api.npg.createSessionWallet as jest.Mock).mockResolvedValueOnce(
+      E.right({ orderId: "order-id-123", sessionData: {} })
+    );
+
+    await act(async () => {
+      render(<Apm />);
+    });
+    clickWithAct(
+      screen.getByRole("button", { name: "paypalPage.preamble.cta" })
+    );
+
+    await waitFor(() => screen.getByText("PSP One"));
+    clickWithAct(
+      screen.getByRole("radio", {
+        name: "PSP One paypalPage.pspInfoModal.info"
+      })
+    );
+    clickWithAct(
+      screen.getByRole("button", { name: "paypalPage.buttons.submit" })
+    );
+
+    await waitFor(() =>
+      expect(utils.url.redirectWithOutcome).toHaveBeenCalledWith(
+        OUTCOME_ROUTE.GENERIC_ERROR,
+        undefined,
+        { reason: ErrorReason.MISSING_REDIRECT_URL, walletId: "wallet123" }
+      )
+    );
+  });
+
+  it("redirects with the reason PSP_LIST_ERROR on failed PSP fetch", async () => {
+    (utils.url.redirectWithOutcome as jest.Mock).mockClear();
     (utils.api.npg.getPspsForWallet as jest.Mock).mockResolvedValueOnce(
       E.left(new Error("mocked error"))
     );
@@ -188,19 +288,23 @@ describe("Apm component", () => {
     );
 
     await waitFor(() =>
-      expect(utils.url.redirectWithOutcome).toHaveBeenCalled()
+      expect(utils.url.redirectWithOutcome).toHaveBeenCalledWith(
+        OUTCOME_ROUTE.GENERIC_ERROR,
+        undefined,
+        { reason: ErrorReason.PSP_LIST_ERROR, walletId: "wallet123" }
+      )
     );
   });
-  it("calls redirectWithOutcome with GENERIC_ERROR route", async () => {
+
+  it("does not redirect when the PSP list is loaded", async () => {
+    (utils.url.redirectWithOutcome as jest.Mock).mockClear();
     await act(async () => {
       render(<Apm />);
     });
     act(() => {
       jest.advanceTimersByTime(getConfigOrThrow().WALLET_GDI_CHECK_TIMEOUT);
     });
-    expect(utils.url.redirectWithOutcome).toHaveBeenCalledWith(
-      OUTCOME_ROUTE.GENERIC_ERROR
-    );
+    expect(utils.url.redirectWithOutcome).not.toHaveBeenCalled();
   });
   it("opens and closes DrawerTransactionManager when help link is clicked", async () => {
     await act(async () => {
